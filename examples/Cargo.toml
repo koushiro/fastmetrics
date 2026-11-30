@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [build-dependencies]
-built = { version = "0.8", features = ["git2"] }
+built = { version = "0.9", features = ["git2"] }
 
 [dev-dependencies]
 actix-web = { version = "4", default-features = false, features = ["macros", "rustls"] }
