@@ -12,7 +12,7 @@ fastmetrics = { path = "../fastmetrics", features = ["derive", "protobuf"] }
 measured = "0.1.0"
 measured-prometheus-protobuf = "0.1.0"
 measured-prometheus-text = "0.1.0"
-metrics = "0.24"
+metrics = "0.25"
 metrics-exporter-prometheus = { version = "0.18", default-features = false, features = [
     "protobuf",
 ] }
