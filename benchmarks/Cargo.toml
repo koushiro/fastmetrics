@@ -16,7 +16,7 @@ metrics = "0.24"
 metrics-exporter-prometheus = { version = "0.18", default-features = false, features = [
     "protobuf",
 ] }
-metrics-util = { version = "0.20", default-features = false, features = ["registry"] }
+metrics-util = { version = "0.21", default-features = false, features = ["registry"] }
 pprof = { version = "0.15.0", default-features = false, features = [
     "criterion",
     "flamegraph",
