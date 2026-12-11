@@ -78,7 +78,7 @@ pub trait StateSetValue: PartialEq + Sized + Send + Sync + 'static {
 /// ```
 #[derive(Clone)]
 pub struct StateSet<T> {
-    current_state: Arc<AtomicU8>,
+    current_state: Arc<AtomicUsize>,
     _marker: PhantomData<T>,
 }
 
@@ -99,7 +99,7 @@ impl<T: StateSetValue> StateSet<T> {
     /// Creates a [`StateSet`] with the given initial state.
     pub fn new(initial_state: T) -> Self {
         let pos = find_position(initial_state);
-        Self { current_state: Arc::new(AtomicU8::new(pos)), _marker: PhantomData }
+        Self { current_state: Arc::new(AtomicUsize::new(pos)), _marker: PhantomData }
     }
 
     /// Sets the current state.
@@ -110,7 +110,7 @@ impl<T: StateSetValue> StateSet<T> {
 
     /// Gets the current state.
     pub fn get(&self) -> &T {
-        let index = self.current_state.load(Ordering::Relaxed) as usize;
+        let index = self.current_state.load(Ordering::Relaxed);
         T::variants().get(index).expect("Invalid state index")
     }
 
@@ -218,11 +218,11 @@ impl<T: StateSetValue> EncodeMetric for ConstStateSet<T> {
     }
 }
 
-fn find_position<T: StateSetValue>(state: T) -> u8 {
+fn find_position<T: StateSetValue>(state: T) -> usize {
     T::variants()
         .iter()
         .position(|s| s == &state)
-        .expect("State must exist in variants") as u8
+        .expect("State must exist in variants")
 }
 
 fn gen_states<T: StateSetValue>(current: &T) -> Vec<(&str, bool)> {
