@@ -12,4 +12,10 @@ mod number;
 pub mod quantile;
 mod types;
 
-pub use self::{atomic::Atomic, label_set::*, metadata::*, number::Number, types::*};
+pub use self::{
+    atomic::{Atomic, AtomicF32, AtomicF64},
+    label_set::*,
+    metadata::*,
+    number::Number,
+    types::*,
+};

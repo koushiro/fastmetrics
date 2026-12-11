@@ -19,13 +19,13 @@ use crate::{
     encoder::{EncodeGaugeValue, EncodeMetric, MetricEncoder},
     error::Result,
     metrics::internal::lazy::{LazySource, PlainLazySource},
-    raw::{Atomic, MetricLabelSet, MetricType, Number, TypedMetric},
+    raw::{Atomic, AtomicF32, AtomicF64, MetricLabelSet, MetricType, Number, TypedMetric},
 };
 
 /// A marker trait for **gauge** metric value.
 pub trait GaugeValue<Rhs = Self>: Number + AddAssign<Rhs> + SubAssign<Rhs> {
     /// The atomic type corresponding to this gauge value.
-    type Atomic: Atomic<Self>;
+    type Atomic: Atomic<Value = Self>;
 }
 
 macro_rules! impl_gauge_value_for {
@@ -41,8 +41,8 @@ impl_gauge_value_for! {
     i64 => AtomicI64;
     isize => AtomicIsize;
 
-    f32 => AtomicU32;
-    f64 => AtomicU64;
+    f32 => AtomicF32;
+    f64 => AtomicF64;
 }
 
 /// Gauge values that support saturating arithmetic helpers.
@@ -137,9 +137,7 @@ impl<N: GaugeValue> Default for Gauge<N> {
 impl<N: GaugeValue> Gauge<N> {
     /// Creates a new [`Gauge`] with an initial value.
     pub fn new(value: N) -> Self {
-        let this = Self::default();
-        this.set(value);
-        this
+        Self { value: Arc::new(N::Atomic::new(value)) }
     }
 
     /// Increases the [`Gauge`] by 1.
@@ -148,7 +146,7 @@ impl<N: GaugeValue> Gauge<N> {
     /// Use [`Gauge::saturating_inc`] if you need clamping semantics.
     #[inline]
     pub fn inc(&self) {
-        self.value.inc_by(N::ONE);
+        self.value.add(N::ONE);
     }
 
     /// Increases the [`Gauge`] by `v`.
@@ -157,7 +155,7 @@ impl<N: GaugeValue> Gauge<N> {
     /// Use [`Gauge::saturating_inc_by`] if you need clamping semantics.
     #[inline]
     pub fn inc_by(&self, v: N) {
-        self.value.inc_by(v);
+        self.value.add(v);
     }
 
     /// Decreases the [`Gauge`] by 1.
@@ -166,7 +164,7 @@ impl<N: GaugeValue> Gauge<N> {
     /// Use [`Gauge::saturating_dec`] if you need clamping semantics.
     #[inline]
     pub fn dec(&self) {
-        self.value.dec_by(N::ONE);
+        self.value.sub(N::ONE);
     }
 
     /// Decreases the [`Gauge`] by `v`.
@@ -175,7 +173,7 @@ impl<N: GaugeValue> Gauge<N> {
     /// Use [`Gauge::saturating_dec_by`] if you need clamping semantics.
     #[inline]
     pub fn dec_by(&self, v: N) {
-        self.value.dec_by(v);
+        self.value.sub(v);
     }
 
     /// Sets the [`Gauge`] to `v`.
@@ -209,7 +207,10 @@ impl<N: SaturatingGaugeValue> Gauge<N> {
     /// For integer gauges, this increment clamps at the numeric maximum instead of wrapping around.
     #[inline]
     pub fn saturating_inc_by(&self, v: N) {
-        self.value.update(|old| old.saturating_add(v));
+        self.value.try_update(|old| {
+            let next = old.saturating_add(v);
+            (next != old).then_some(next)
+        });
     }
 
     /// Saturating variant of [`Gauge::dec`].
@@ -225,7 +226,10 @@ impl<N: SaturatingGaugeValue> Gauge<N> {
     /// For integer gauges, this decrement clamps at the numeric minimum instead of wrapping around.
     #[inline]
     pub fn saturating_dec_by(&self, v: N) {
-        self.value.update(|old| old.saturating_sub(v));
+        self.value.try_update(|old| {
+            let next = old.saturating_sub(v);
+            (next != old).then_some(next)
+        });
     }
 }
 
