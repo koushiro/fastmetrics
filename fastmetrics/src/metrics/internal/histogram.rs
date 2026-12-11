@@ -5,8 +5,8 @@
 
 use std::sync::atomic::AtomicU64;
 
-use crate::raw::Atomic;
 pub use crate::raw::bucket::Bucket;
+use crate::raw::{Atomic, AtomicF64};
 
 /// Controls which bucket bounds are accepted.
 #[derive(Clone, Copy, Debug)]
@@ -24,11 +24,10 @@ pub enum BoundsFilter {
 /// - Bucket counts are **non-cumulative** (each observation increments exactly one bucket).
 /// - Total observation count is derived by summing bucket counts in `snapshot()`, ensuring `_count`
 ///   always matches the cumulative `+Inf` bucket count under concurrency.
-/// - `sum` is stored as an `AtomicU64` containing the IEEE754 bits of an accumulated `f64` using
-///   the crate's `raw::Atomic` extension methods.
+/// - `sum` is stored in an [`AtomicF64`].
 pub struct HistogramCore {
     buckets: Vec<BucketCell>,
-    sum: AtomicU64,
+    sum: AtomicF64,
 }
 
 struct BucketCell {
@@ -42,7 +41,7 @@ impl BucketCell {
     }
 
     fn inc(&self) {
-        self.count.inc_by(1);
+        self.count.add(1);
     }
 
     fn load(&self) -> Bucket {
@@ -79,12 +78,12 @@ impl HistogramCore {
 
         let buckets = upper_bounds.into_iter().map(BucketCell::new).collect::<Vec<_>>();
 
-        Self { buckets, sum: AtomicU64::new(0f64.to_bits()) }
+        Self { buckets, sum: AtomicF64::new(0.0) }
     }
 
     pub fn observe(&self, value: f64) {
         // Increment sum
-        self.sum.inc_by(value);
+        self.sum.add(value);
 
         // Increment only the found bucket
         let idx = self.bucket_index(value);

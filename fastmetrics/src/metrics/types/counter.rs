@@ -20,13 +20,13 @@ use crate::{
     encoder::{EncodeCounterValue, EncodeMetric, MetricEncoder},
     error::Result,
     metrics::internal::lazy::{LazySource, PlainLazySource},
-    raw::{Atomic, MetricLabelSet, MetricType, Number, TypedMetric},
+    raw::{Atomic, AtomicF32, AtomicF64, MetricLabelSet, MetricType, Number, TypedMetric},
 };
 
 /// A marker trait for **counter** metric value.
 pub trait CounterValue<Rhs = Self>: Number + AddAssign<Rhs> {
     /// The atomic type corresponding to this counter value.
-    type Atomic: Atomic<Self>;
+    type Atomic: Atomic<Value = Self>;
 }
 
 macro_rules! impl_counter_value_for {
@@ -42,8 +42,8 @@ impl_counter_value_for! {
     u64 => AtomicU64;
     usize => AtomicUsize;
 
-    f32 => AtomicU32;
-    f64 => AtomicU64;
+    f32 => AtomicF32;
+    f64 => AtomicF64;
 }
 
 /// Counter values that support `saturating_*` operations.
@@ -140,7 +140,7 @@ impl<N: CounterValue> Counter<N> {
     /// Use [`Counter::saturating_inc`] if you need clamping semantics.
     #[inline]
     pub fn inc(&self) {
-        self.total.inc_by(N::ONE);
+        self.total.add(N::ONE);
     }
 
     /// Increases the [`Counter`] by `v`.
@@ -154,7 +154,7 @@ impl<N: CounterValue> Counter<N> {
     #[inline]
     pub fn inc_by(&self, v: N) {
         assert!(v >= N::ZERO, "increment must be zero or positive");
-        self.total.inc_by(v);
+        self.total.add(v);
     }
 
     /// Sets the [`Counter`] to `v`.
@@ -200,7 +200,10 @@ impl<N: SaturatingCounterValue> Counter<N> {
     #[inline]
     pub fn saturating_inc_by(&self, v: N) {
         assert!(v >= N::ZERO, "increment must be zero or positive");
-        self.total.update(|old| old.saturating_add(v));
+        self.total.try_update(|old| {
+            let next = old.saturating_add(v);
+            (next != old).then_some(next)
+        });
     }
 }
 
