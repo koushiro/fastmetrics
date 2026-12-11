@@ -4,8 +4,6 @@
 //! the distribution of observations in histogram metrics. It also provides utilities
 //! for generating different types of bucket distributions (linear and exponential).
 
-use std::iter;
-
 /// The label that defines the upper bound of a bucket of a histogram ("le" -> "less or equal").
 pub const BUCKET_LABEL: &str = "le";
 
@@ -73,7 +71,8 @@ impl Bucket {
 /// # Panics
 ///
 /// Panics if:
-/// * `width` is not positive
+/// * `start` is not finite
+/// * `width` is not finite or not positive
 /// * `count` is less than 1
 ///
 /// # Example
@@ -85,13 +84,14 @@ impl Bucket {
 /// assert_eq!(buckets, vec![0.0, 1.0, 2.0, 3.0, 4.0]);
 /// ```
 pub fn linear_buckets(start: f64, width: f64, count: usize) -> impl Iterator<Item = f64> {
-    assert!(width > 0.0, "linear buckets must have a width greater than 0");
+    assert!(start.is_finite(), "linear buckets must have a finite start value");
+    assert!(
+        width.is_finite() && width > 0.0,
+        "linear buckets must have a finite width greater than 0"
+    );
     assert!(count >= 1, "linear buckets must have at least 1 bucket");
 
-    iter::repeat(())
-        .enumerate()
-        .map(move |(step, _)| start + (width * (step as f64)))
-        .take(count)
+    (0..count).map(move |step| start + (width * (step as f64)))
 }
 
 /// Creates exponentially spaced histogram buckets.
@@ -108,8 +108,8 @@ pub fn linear_buckets(start: f64, width: f64, count: usize) -> impl Iterator<Ite
 /// # Panics
 ///
 /// Panics if:
-/// * `start` is not positive
-/// * `factor` is not greater than 1
+/// * `start` is not finite or not positive
+/// * `factor` is not finite or not greater than 1
 /// * `count` is less than 1
 ///
 /// # Example
@@ -121,14 +121,17 @@ pub fn linear_buckets(start: f64, width: f64, count: usize) -> impl Iterator<Ite
 /// assert_eq!(buckets, vec![1.0, 2.0, 4.0, 8.0]);
 /// ```
 pub fn exponential_buckets(start: f64, factor: f64, count: usize) -> impl Iterator<Item = f64> {
-    assert!(start > 0.0, "exponential buckets must have a positive start value");
-    assert!(factor > 1.0, "exponential buckets must have a factor greater than 1");
+    assert!(
+        start.is_finite() && start > 0.0,
+        "exponential buckets must have a finite positive start value"
+    );
+    assert!(
+        factor.is_finite() && factor > 1.0,
+        "exponential buckets must have a finite factor greater than 1"
+    );
     assert!(count >= 1, "exponential buckets must have at least 1 bucket");
 
-    iter::repeat(())
-        .enumerate()
-        .map(move |(next, _)| start * factor.powi(next as i32))
-        .take(count)
+    (0..count).map(move |step| start * factor.powi(step as i32))
 }
 
 /// Creates exponentially spaced histogram buckets between a minimum and maximum value.
@@ -138,14 +141,16 @@ pub fn exponential_buckets(start: f64, factor: f64, count: usize) -> impl Iterat
 ///
 /// # Arguments
 ///
-/// * `min` - The lower bound of the first bucket (must be positive)
-/// * `max` - The upper bound of the last bucket
+/// * `min` - The lower bound of the first bucket (must be finite and positive)
+/// * `max` - The upper bound of the last bucket (must be finite; `>= min`, and `> min` when
+///   `count > 1`)
 /// * `count` - The number of buckets to generate (must be at least 1)
 ///
 /// # Panics
 ///
 /// Panics if:
-/// * `min` is not positive
+/// * `min` is not finite or not positive
+/// * `max` is not finite, is less than `min`, or is equal to `min` when `count > 1`
 /// * `count` is less than 1
 ///
 /// # Example
@@ -157,17 +162,24 @@ pub fn exponential_buckets(start: f64, factor: f64, count: usize) -> impl Iterat
 /// assert_eq!(buckets, vec![1.0, 2.0, 4.0, 8.0]);
 /// ```
 pub fn exponential_buckets_range(min: f64, max: f64, count: usize) -> impl Iterator<Item = f64> {
-    assert!(min > 0.0, "exponential buckets must have a positive min value");
+    assert!(
+        min.is_finite() && min > 0.0,
+        "exponential buckets must have a finite positive min value"
+    );
+    assert!(
+        max.is_finite() && max >= min,
+        "exponential buckets must have a finite max value >= min"
+    );
     assert!(count >= 1, "exponential buckets must have at least 1 bucket");
+    if count > 1 {
+        assert!(max > min, "exponential buckets with count > 1 must have max greater than min");
+    }
 
     // max = min * growth_factor^(bucket_count-1)
     // => growth_factor = (max/min)^(1/(bucket_count - 1))
-    let factor = (max / min).powf(1.0 / (count - 1) as f64);
+    let factor = if count == 1 { 1.0 } else { (max / min).powf(1.0 / (count - 1) as f64) };
 
-    iter::repeat(())
-        .enumerate()
-        .map(move |(next, _)| min * factor.powi(next as i32))
-        .take(count)
+    (0..count).map(move |step| min * factor.powi(step as i32))
 }
 
 #[cfg(test)]
@@ -225,11 +237,31 @@ mod tests {
                 vec![1.0, 3.0, 9.0, 27.0, 81.0, 243.0, 729.0, 2187.0, 6561.0, 19683.0],
             ),
             ((1.0, 4.0, 1), vec![1.0]),
+            ((1.0, 1.0, 1), vec![1.0]),
         ];
 
         for ((start, factor, count), expected) in cases {
             let got = exponential_buckets_range(start, factor, count).collect::<Vec<_>>();
             assert_eq!(got, expected);
+        }
+    }
+
+    #[test]
+    fn reject_invalid_exponential_buckets_range() {
+        for (min, max, count) in [
+            (5.0, 1.0, 4),
+            (1.0, 1.0, 2),
+            (1.0, f64::INFINITY, 4),
+            (1.0, f64::NAN, 4),
+            (f64::INFINITY, f64::INFINITY, 1),
+        ] {
+            assert!(
+                std::panic::catch_unwind(|| {
+                    let _ = exponential_buckets_range(min, max, count);
+                })
+                .is_err(),
+                "expected panic for ({min}, {max}, {count})"
+            );
         }
     }
 }
