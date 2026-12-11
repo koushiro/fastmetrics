@@ -6,8 +6,6 @@
 //! Note: the public API intentionally keeps `LazyGauge` / `LazyCounter` focused and does not
 //! expose these internal traits.
 
-use std::sync::Arc;
-
 /// Internal source of values for "lazy" metrics.
 ///
 /// This trait is crate-private so other internal modules (e.g. `metrics::lazy_group`) can provide
@@ -28,20 +26,23 @@ pub(crate) trait LazySource<T>: Send + Sync {
 ///
 /// This is used by `LazyGauge::new(...)` / `LazyCounter::new(...)` when the user provides a
 /// fetcher.
-pub(crate) struct PlainLazySource<T> {
-    fetch: Arc<dyn Fn() -> T + Send + Sync>,
+pub(crate) struct PlainLazySource<F> {
+    fetch: F,
 }
 
-impl<T> PlainLazySource<T> {
+impl<F> PlainLazySource<F> {
     #[inline]
-    pub(crate) fn new(fetch: Arc<dyn Fn() -> T + Send + Sync>) -> Self {
+    pub(crate) fn new(fetch: F) -> Self {
         Self { fetch }
     }
 }
 
-impl<T> LazySource<T> for PlainLazySource<T> {
+impl<T, F> LazySource<T> for PlainLazySource<F>
+where
+    F: Fn() -> T + Send + Sync,
+{
     #[inline]
     fn load(&self) -> T {
-        (self.fetch.as_ref())()
+        (self.fetch)()
     }
 }

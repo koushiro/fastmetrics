@@ -330,7 +330,7 @@ impl<N: GaugeValue + 'static> LazyGauge<N> {
 
     /// Creates a new [`LazyGauge`] from the provided fetcher function or closure.
     pub fn new(fetch: impl Fn() -> N + Send + Sync + 'static) -> Self {
-        Self::from_source(Arc::new(PlainLazySource::new(Arc::new(fetch))))
+        Self::from_source(Arc::new(PlainLazySource::new(fetch)))
     }
 
     /// Evaluates the underlying fetcher and returns the current value.
