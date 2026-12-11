@@ -157,16 +157,26 @@ impl<N: CounterValue> Counter<N> {
         self.total.add(v);
     }
 
-    /// Sets the [`Counter`] to `v`.
+    /// Sets the [`Counter`] to at least `v`, preserving monotonicity.
     ///
-    /// # Panics
+    /// If `v` is less than or equal to the current counter value (or `NaN` for floating-point
+    /// counters), the counter is left unchanged.
     ///
-    /// This function will panic if the new value `v` is less than the current counter value.
-    /// This is because counters must be monotonically increasing.
+    /// # Example
+    ///
+    /// ```rust
+    /// # use fastmetrics::metrics::counter::Counter;
+    /// let counter = <Counter>::default();
+    /// counter.absolute(42);
+    /// assert_eq!(counter.total(), 42);
+    ///
+    /// // Smaller values are ignored to preserve monotonicity
+    /// counter.absolute(10);
+    /// assert_eq!(counter.total(), 42);
+    /// ```
     #[inline]
-    pub fn set(&self, v: N) {
-        assert!(v >= self.total.get(), "counter must be monotonically increasing");
-        self.total.set(v);
+    pub fn absolute(&self, v: N) {
+        self.total.set_max(v);
     }
 
     /// Gets the current `total` value of the [`Counter`].
@@ -441,30 +451,85 @@ mod tests {
     }
 
     #[test]
-    fn test_counter_set() {
+    fn test_counter_absolute() {
         let counter = <Counter>::default();
         let clone = counter.clone();
 
-        counter.set(42);
-        assert_eq!(counter.total(), 42);
+        counter.absolute(42);
         assert_eq!(counter.total(), 42);
 
-        clone.set(100);
+        // Smaller or equal values are ignored
+        clone.absolute(10);
+        assert_eq!(counter.total(), 42);
+        clone.absolute(42);
+        assert_eq!(counter.total(), 42);
+
+        clone.absolute(100);
         assert_eq!(clone.total(), 100);
         assert_eq!(counter.total(), 100);
     }
 
     #[test]
-    #[should_panic(expected = "counter must be monotonically increasing")]
-    fn test_counter_set_panic() {
+    fn test_counter_f64_absolute() {
+        let counter = Counter::<f64>::default();
+
+        // Negative, -0.0, and NaN do not overwrite 0.0
+        counter.absolute(-1.0);
+        counter.absolute(-0.0);
+        counter.absolute(f64::NAN);
+        assert_eq!(counter.total(), 0.0);
+        assert!(!counter.total().is_sign_negative());
+
+        counter.absolute(12.5);
+        assert_eq!(counter.total(), 12.5);
+
+        // Smaller values and NaN are ignored
+        counter.absolute(10.0);
+        counter.absolute(f64::NAN);
+        assert_eq!(counter.total(), 12.5);
+
+        counter.absolute(25.0);
+        assert_eq!(counter.total(), 25.0);
+    }
+
+    #[test]
+    fn test_counter_absolute_concurrent_monotonicity() {
         let counter = <Counter>::default();
-        let clone = counter.clone();
+        let done = Arc::new(AtomicBool::new(false));
 
-        counter.set(42);
-        assert_eq!(counter.total(), 42);
-        assert_eq!(counter.total(), 42);
+        let observer_counter = counter.clone();
+        let observer_done = done.clone();
+        let observer = std::thread::spawn(move || {
+            let mut prev = 0_u64;
+            while !observer_done.load(Ordering::Acquire) {
+                let current = observer_counter.total();
+                assert!(current >= prev, "counter decreased from {prev} to {current}");
+                prev = current;
+            }
+            let current = observer_counter.total();
+            assert!(current >= prev, "counter decreased from {prev} to {current}");
+        });
 
-        clone.set(10);
+        let writers: Vec<_> = (0..4)
+            .map(|t| {
+                let writer = counter.clone();
+                std::thread::spawn(move || {
+                    for i in 1..=1_000_u64 {
+                        // Mix forward and reverse updates to simulate out-of-order reports.
+                        let v = if t % 2 == 0 { i } else { 1_001 - i };
+                        writer.absolute(v);
+                    }
+                })
+            })
+            .collect();
+
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        done.store(true, Ordering::Release);
+        observer.join().unwrap();
+
+        assert_eq!(counter.total(), 1_000);
     }
 
     #[test]
@@ -490,7 +555,7 @@ mod tests {
     fn test_counter_saturating_inc() {
         // clamps at max
         let counter = <Counter<u64>>::default();
-        counter.set(u64::MAX);
+        counter.absolute(u64::MAX);
 
         counter.saturating_inc();
         assert_eq!(counter.total(), u64::MAX);
