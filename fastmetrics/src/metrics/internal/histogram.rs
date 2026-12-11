@@ -17,16 +17,17 @@ pub enum BoundsFilter {
     RejectNegative,
 }
 
-/// Histogram-like core holding bucket counters plus `(count,sum)` accumulators.
+/// Histogram-like core holding bucket counters plus a `sum` accumulator.
 ///
 /// Notes:
 /// - Buckets always include a `+Inf` upper bound.
 /// - Bucket counts are **non-cumulative** (each observation increments exactly one bucket).
+/// - Total observation count is derived by summing bucket counts in `snapshot()`, ensuring `_count`
+///   always matches the cumulative `+Inf` bucket count under concurrency.
 /// - `sum` is stored as an `AtomicU64` containing the IEEE754 bits of an accumulated `f64` using
 ///   the crate's `raw::Atomic` extension methods.
 pub struct HistogramCore {
     buckets: Vec<BucketCell>,
-    count: AtomicU64,
     sum: AtomicU64,
 }
 
@@ -53,14 +54,17 @@ impl HistogramCore {
     pub fn from_bounds(buckets: impl IntoIterator<Item = f64>, filter: BoundsFilter) -> Self {
         let mut upper_bounds = buckets
             .into_iter()
-            .filter(|upper_bound| {
+            .filter_map(|upper_bound| {
                 if upper_bound.is_nan() {
-                    return false;
+                    return None;
                 }
                 match filter {
-                    BoundsFilter::AllowNegative => true,
-                    BoundsFilter::RejectNegative => upper_bound.is_sign_positive(),
+                    BoundsFilter::AllowNegative => {},
+                    BoundsFilter::RejectNegative if upper_bound < 0.0 => return None,
+                    BoundsFilter::RejectNegative => {},
                 }
+                // Normalize -0.0 to +0.0 so bounds never carry a negative zero sign bit.
+                Some(if upper_bound == 0.0 { 0.0 } else { upper_bound })
             })
             .collect::<Vec<_>>();
 
@@ -69,20 +73,17 @@ impl HistogramCore {
         upper_bounds.dedup();
 
         // ensure +Inf bucket is included
-        match upper_bounds.last() {
-            Some(last) if last.is_finite() => upper_bounds.push(f64::INFINITY),
-            None => upper_bounds.push(f64::INFINITY),
-            _ => { /* already +Inf */ },
+        if upper_bounds.last() != Some(&f64::INFINITY) {
+            upper_bounds.push(f64::INFINITY);
         }
 
         let buckets = upper_bounds.into_iter().map(BucketCell::new).collect::<Vec<_>>();
 
-        Self { buckets, count: AtomicU64::new(0), sum: AtomicU64::new(0f64.to_bits()) }
+        Self { buckets, sum: AtomicU64::new(0f64.to_bits()) }
     }
 
     pub fn observe(&self, value: f64) {
-        // Increment count and sum
-        self.count.inc_by(1);
+        // Increment sum
         self.sum.inc_by(value);
 
         // Increment only the found bucket
@@ -95,8 +96,13 @@ impl HistogramCore {
     }
 
     pub fn snapshot(&self) -> HistogramSnapshot {
-        let buckets = self.buckets.iter().map(BucketCell::load).collect();
-        let count = self.count.get();
+        let mut buckets = Vec::with_capacity(self.buckets.len());
+        let mut count = 0_u64;
+        for cell in &self.buckets {
+            let bucket = cell.load();
+            count = count.saturating_add(bucket.count());
+            buckets.push(bucket);
+        }
         let sum = self.sum.get();
         HistogramSnapshot { buckets, count, sum }
     }

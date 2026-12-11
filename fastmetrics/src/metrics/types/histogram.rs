@@ -106,10 +106,11 @@ impl Histogram {
     /// Observes a value, incrementing the appropriate buckets.
     pub fn observe(&self, value: f64) {
         // value MUST NOT be NaN or negative
-        if value.is_nan() || value.is_sign_negative() {
+        if value.is_nan() || value < 0.0 {
             return;
         }
 
+        let value = if value == 0.0 { 0.0 } else { value };
         self.inner.observe(value);
     }
 
@@ -230,10 +231,55 @@ mod tests {
 
         hist.observe(-1.0); // Negative value
         hist.observe(f64::NAN); // NaN value
+        hist.observe(f64::NEG_INFINITY); // Negative infinity
 
         hist.with_snapshot(|s| {
             assert_eq!(s.count(), 0);
             assert_eq!(s.sum(), 0.0);
+        });
+    }
+
+    #[test]
+    fn test_histogram_negative_zero_bound_and_observation() {
+        let hist = Histogram::new(vec![-0.0, 1.0]);
+        hist.observe(-0.0);
+
+        hist.with_snapshot(|s| {
+            let buckets = s.buckets();
+            assert_eq!(buckets.len(), 3);
+            assert_eq!(buckets[0].upper_bound(), 0.0);
+            assert!(!buckets[0].upper_bound().is_sign_negative());
+            assert_eq!(buckets[0].count(), 1);
+            assert_eq!(s.count(), 1);
+            assert_eq!(s.sum(), 0.0);
+            assert!(!s.sum().is_sign_negative());
+        });
+    }
+
+    #[test]
+    fn test_histogram_snapshot_count_matches_bucket_sum_concurrently() {
+        let hist = Histogram::new(vec![1.0, 2.0, 5.0]);
+        let writer = hist.clone();
+
+        let handle = std::thread::spawn(move || {
+            for i in 0..10_000 {
+                writer.observe((i % 7) as f64);
+            }
+        });
+
+        for _ in 0..1_000 {
+            hist.with_snapshot(|s| {
+                let bucket_sum: u64 = s.buckets().iter().map(Bucket::count).sum();
+                assert_eq!(s.count(), bucket_sum);
+            });
+        }
+
+        handle.join().unwrap();
+
+        hist.with_snapshot(|s| {
+            let bucket_sum: u64 = s.buckets().iter().map(Bucket::count).sum();
+            assert_eq!(s.count(), 10_000);
+            assert_eq!(bucket_sum, 10_000);
         });
     }
 

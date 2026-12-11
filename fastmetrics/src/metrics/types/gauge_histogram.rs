@@ -186,6 +186,24 @@ mod tests {
     }
 
     #[test]
+    fn test_gauge_histogram_neg_inf_only_bound_includes_pos_inf() {
+        let hist = GaugeHistogram::new([f64::NEG_INFINITY]);
+        hist.observe(f64::NEG_INFINITY);
+        hist.observe(0.0);
+        hist.observe(10.0);
+
+        hist.with_snapshot(|s| {
+            let buckets = s.buckets();
+            assert_eq!(buckets.len(), 2);
+            assert_eq!(buckets[0].upper_bound(), f64::NEG_INFINITY);
+            assert_eq!(buckets[0].count(), 1);
+            assert_eq!(buckets[1].upper_bound(), f64::INFINITY);
+            assert_eq!(buckets[1].count(), 2);
+            assert_eq!(s.count(), 3);
+        });
+    }
+
+    #[test]
     fn test_gauge_histogram_invalid_observations() {
         let hist = GaugeHistogram::default();
 
