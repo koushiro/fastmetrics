@@ -6,13 +6,11 @@
 [![](https://img.shields.io/crates/l/fastmetrics)][crates.io]
 [![](https://img.shields.io/crates/d/fastmetrics)][crates.io]
 [![](https://img.shields.io/badge/MSRV-1.95.0-green?logo=rust)][whatrustisit]
-[![](https://deepwiki.com/badge.svg)][deepwiki]
 
 [actions]: https://github.com/koushiro/fastmetrics/actions
 [docs.rs]: https://docs.rs/fastmetrics
 [crates.io]: https://crates.io/crates/fastmetrics
 [whatrustisit]: https://www.whatrustisit.com
-[deepwiki]: https://deepwiki.com/koushiro/fastmetrics
 
 A pure-Rust implementation of the [OpenMetrics] specification for transmitting cloud-native metrics at scale,
 and it's compatible with [Prometheus].
