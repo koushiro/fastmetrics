@@ -366,12 +366,12 @@ impl<N: CounterValue + 'static> LazyCounter<N> {
 
     /// Creates a `LazyCounter` without a creation timestamp.
     pub fn new(fetch: impl Fn() -> N + Send + Sync + 'static) -> Self {
-        Self::from_source(Arc::new(PlainLazySource::new(Arc::new(fetch))), None)
+        Self::from_source(Arc::new(PlainLazySource::new(fetch)), None)
     }
 
     /// Creates a `LazyCounter` with the provided `created` timestamp.
     pub fn with_created(fetch: impl Fn() -> N + Send + Sync + 'static, created: Duration) -> Self {
-        Self::from_source(Arc::new(PlainLazySource::new(Arc::new(fetch))), Some(created))
+        Self::from_source(Arc::new(PlainLazySource::new(fetch)), Some(created))
     }
 
     /// Evaluates the underlying fetcher and returns the current total.

@@ -33,10 +33,7 @@ where
     M: Fn(&S) -> N + Send + Sync + 'static,
     N: EncodeCounterValue + CounterValue + 'static,
 {
-    LazyCounter::from_source(
-        Arc::new(GroupedLazySource::<S, N, _>::new(group, Arc::new(map))),
-        created,
-    )
+    LazyCounter::from_source(Arc::new(GroupedLazySource::<S, N, _>::new(group, map)), created)
 }
 
 /// Constructs a `LazyGauge` derived from the shared `LazyGroup` sample.
@@ -49,19 +46,19 @@ where
     M: Fn(&S) -> N + Send + Sync + 'static,
     N: EncodeGaugeValue + GaugeValue + 'static,
 {
-    LazyGauge::from_source(Arc::new(GroupedLazySource::<S, N, _>::new(group, Arc::new(map))))
+    LazyGauge::from_source(Arc::new(GroupedLazySource::<S, N, _>::new(group, map)))
 }
 
 /// A lazy source whose value is derived from a shared per-scrape sample.
 pub(crate) struct GroupedLazySource<S, N, M> {
     pub(crate) group: LazyGroup<S>,
-    pub(crate) map: Arc<M>,
+    pub(crate) map: M,
     pub(crate) _marker: PhantomData<N>,
 }
 
 impl<S, N, M> GroupedLazySource<S, N, M> {
     #[inline]
-    pub(crate) fn new(group: LazyGroup<S>, map: Arc<M>) -> Self {
+    pub(crate) fn new(group: LazyGroup<S>, map: M) -> Self {
         Self { group, map, _marker: PhantomData }
     }
 }
@@ -74,16 +71,14 @@ where
 {
     #[inline]
     fn load(&self) -> N {
-        let map = self.map.as_ref();
-
         if let Some(r) = scrape_ctx::with_current(|ctx| {
             let sample = ctx.get_or_init::<S>(self.group.id, || (self.group.sample.as_ref())());
-            map(sample)
+            (self.map)(sample)
         }) {
             r
         } else {
             let sample = (self.group.sample.as_ref())();
-            map(&sample)
+            (self.map)(&sample)
         }
     }
 }
