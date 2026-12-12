@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     encoder::{
-        self, EncodeCounterValue, EncodeExemplar, EncodeGaugeValue, EncodeLabel, EncodeLabelSet,
-        EncodeMetric, EncodeUnknownValue, MetricFamilyEncoder as _,
+        self, EncodeCounterValue, EncodeExemplar, EncodeGaugeValue, EncodeLabelSet,
+        EncodeLabelValue, EncodeMetric, EncodeUnknownValue, MetricFamilyEncoder as _,
     },
     error::{Error, Result},
     raw::{
@@ -28,6 +28,7 @@ pub(super) fn encode(
 
 struct Encoder<'a, W> {
     writer: &'a mut W,
+    label_buf: String,
     registry: &'a Registry,
     config: ProfileConfig,
 }
@@ -37,7 +38,7 @@ where
     W: fmt::Write,
 {
     fn new(writer: &'a mut W, registry: &'a Registry, config: ProfileConfig) -> Self {
-        Self { writer, registry, config }
+        Self { writer, label_buf: String::new(), registry, config }
     }
 
     fn encode(&mut self) -> Result<()> {
@@ -92,6 +93,7 @@ where
         for (metadata, metric) in &registry.metrics {
             MetricFamilyEncoder {
                 writer: self.writer,
+                label_buf: &mut self.label_buf,
                 namespace: registry.namespace(),
                 const_labels: registry.constant_labels(),
                 config: self.config,
@@ -207,6 +209,7 @@ where
 
 struct MetricFamilyEncoder<'a, W> {
     writer: &'a mut W,
+    label_buf: &'a mut String,
     namespace: Option<&'a str>,
     const_labels: &'a [(Cow<'static, str>, Cow<'static, str>)],
     config: ProfileConfig,
@@ -330,6 +333,7 @@ where
 
         metric.encode(&mut MetricEncoder {
             writer: self.writer,
+            label_buf: self.label_buf,
             metric_name,
             canonical_metric_name,
             metric_type: metadata.metric_type(),
@@ -345,6 +349,7 @@ where
 
 struct MetricEncoder<'a, W> {
     writer: &'a mut W,
+    label_buf: &'a mut String,
 
     // Escaped [namespace_]name[_unit] used for rendering samples.
     metric_name: Cow<'a, str>,
@@ -398,60 +403,30 @@ where
         Ok(())
     }
 
-    fn encode_labels<T: fmt::Write>(
-        writer: &mut T,
-        labels: &dyn EncodeLabelSet,
-        name_policy: NamePolicy,
-        collision_existing: Option<&HashMap<String, String>>,
-        collision_seen: Option<&mut HashMap<String, String>>,
-    ) -> Result<()> {
-        if let Some(collision_seen) = collision_seen {
-            labels.encode(&mut LabelSetEncoder::new_with_collision_tracking(
-                writer,
-                name_policy,
-                collision_existing,
-                collision_seen,
-            ))
-        } else {
-            labels.encode(&mut LabelSetEncoder::new(writer, name_policy))
-        }
-    }
-
     /// Pre-encode common labels (const_labels + family_labels) to a string buffer
     fn encode_common_labels_to_string(&self) -> Result<Option<CommonLabels>> {
         let has_const_labels = !self.const_labels.is_empty();
-        let has_family_labels = matches!(self.family_labels, Some(labels) if !labels.is_empty());
-
-        if !has_const_labels && !has_family_labels {
+        if !has_const_labels && self.family_labels.is_none() {
             return Ok(None);
         }
 
         let mut common_labels = String::new();
         // mapping: escaped label name => canonical label name
         let mut escaped_to_canonical = self.check_label_name_collisions.then(HashMap::new);
-
+        let mut encoder = LabelSetEncoder::new(
+            &mut common_labels,
+            self.config.name_policy,
+            escaped_to_canonical.as_mut(),
+        );
         if has_const_labels {
-            Self::encode_labels(
-                &mut common_labels,
-                &self.const_labels,
-                self.config.name_policy,
-                None,
-                escaped_to_canonical.as_mut(),
-            )?;
+            self.const_labels.encode(&mut encoder)?;
+        }
+        if let Some(family_labels) = self.family_labels {
+            family_labels.encode(&mut encoder)?;
         }
 
-        if has_family_labels {
-            if has_const_labels {
-                common_labels.push(',');
-            }
-
-            Self::encode_labels(
-                &mut common_labels,
-                self.family_labels.expect("family_labels should be `Some` value"),
-                self.config.name_policy,
-                None,
-                escaped_to_canonical.as_mut(),
-            )?;
+        if common_labels.is_empty() {
+            return Ok(None);
         }
 
         Ok(Some(CommonLabels { encoded: common_labels, escaped_to_canonical }))
@@ -507,60 +482,33 @@ where
 
     fn encode_label_set(&mut self, additional_labels: Option<&dyn EncodeLabelSet>) -> Result<()> {
         let has_const_labels = !self.const_labels.is_empty();
-        let has_family_labels = matches!(self.family_labels, Some(labels) if !labels.is_empty());
-        let has_additional_labels = matches!(additional_labels, Some(labels) if !labels.is_empty());
-
-        if !has_const_labels && !has_family_labels && !has_additional_labels {
+        if !has_const_labels && self.family_labels.is_none() && additional_labels.is_none() {
             self.writer.write_str(" ")?;
             return Ok(());
         }
 
-        self.writer.write_str("{")?;
+        self.label_buf.clear();
         // mapping: escaped label name => canonical label name
         let mut collision_seen = self.check_label_name_collisions.then(HashMap::new);
-
-        let mut wrote_any = false;
+        let mut encoder =
+            LabelSetEncoder::new(self.label_buf, self.config.name_policy, collision_seen.as_mut());
         if has_const_labels {
-            Self::encode_labels(
-                self.writer,
-                &self.const_labels,
-                self.config.name_policy,
-                None,
-                collision_seen.as_mut(),
-            )?;
-            wrote_any = true;
+            self.const_labels.encode(&mut encoder)?;
+        }
+        if let Some(family_labels) = self.family_labels {
+            family_labels.encode(&mut encoder)?;
+        }
+        if let Some(additional_labels) = additional_labels {
+            additional_labels.encode(&mut encoder)?;
         }
 
-        if has_family_labels {
-            if wrote_any {
-                self.writer.write_str(",")?;
-            }
-
-            Self::encode_labels(
-                self.writer,
-                self.family_labels.expect("family_labels should be `Some` value"),
-                self.config.name_policy,
-                None,
-                collision_seen.as_mut(),
-            )?;
-            wrote_any = true;
+        if !self.label_buf.is_empty() {
+            self.writer.write_str("{")?;
+            self.writer.write_str(self.label_buf)?;
+            self.writer.write_str("} ")?;
+        } else {
+            self.writer.write_str(" ")?;
         }
-
-        if has_additional_labels {
-            if wrote_any {
-                self.writer.write_str(",")?;
-            }
-
-            Self::encode_labels(
-                self.writer,
-                additional_labels.expect("additional_labels should be `Some` value"),
-                self.config.name_policy,
-                None,
-                collision_seen.as_mut(),
-            )?;
-        }
-
-        self.writer.write_str("} ")?;
         Ok(())
     }
 
@@ -877,6 +825,7 @@ where
         debug_assert!(self.family_labels.is_none(), "family labels already set");
         metric.encode(&mut MetricEncoder {
             writer: self.writer,
+            label_buf: self.label_buf,
             metric_name: self.metric_name.clone(),
             canonical_metric_name: self.canonical_metric_name.clone(),
             metric_type: self.metric_type,
@@ -892,34 +841,20 @@ where
 
 struct LabelSetEncoder<'a, 'b, W> {
     writer: &'a mut W,
-    first: bool,
+    wrote_any: bool,
 
     name_policy: NamePolicy,
-    // `existing`: escaped names that were already encoded earlier
-    // (used by the common-label fast path).
-    collision_existing: Option<&'b HashMap<String, String>>,
     // `seen`: escaped names encoded in the current label segment.
     collision_seen: Option<&'b mut HashMap<String, String>>,
 }
 
 impl<'a, 'b, W> LabelSetEncoder<'a, 'b, W> {
-    fn new(writer: &'a mut W, name_policy: NamePolicy) -> LabelSetEncoder<'a, 'b, W> {
-        Self { writer, first: true, name_policy, collision_existing: None, collision_seen: None }
-    }
-
-    fn new_with_collision_tracking(
+    fn new(
         writer: &'a mut W,
         name_policy: NamePolicy,
-        collision_existing: Option<&'b HashMap<String, String>>,
-        collision_seen: &'b mut HashMap<String, String>,
-    ) -> LabelSetEncoder<'a, 'b, W> {
-        Self {
-            writer,
-            first: true,
-            name_policy,
-            collision_existing,
-            collision_seen: Some(collision_seen),
-        }
+        collision_seen: Option<&'b mut HashMap<String, String>>,
+    ) -> Self {
+        Self { writer, wrote_any: false, name_policy, collision_seen }
     }
 }
 
@@ -927,142 +862,37 @@ impl<W> encoder::LabelSetEncoder for LabelSetEncoder<'_, '_, W>
 where
     W: fmt::Write,
 {
-    fn encode(&mut self, label: &dyn EncodeLabel) -> Result<()> {
-        let first = self.first;
-        self.first = false;
-        let collision_guard =
-            self.collision_seen
-                .as_deref_mut()
-                .map(|collision_seen| LabelNameCollisionGuard {
-                    existing: self.collision_existing,
-                    seen: collision_seen,
-                });
-
-        label.encode(&mut LabelEncoder {
-            writer: self.writer,
-            first,
-            name_policy: self.name_policy,
-            collision_guard,
-        })
-    }
-}
-
-struct LabelNameCollisionGuard<'a> {
-    existing: Option<&'a HashMap<String, String>>,
-    seen: &'a mut HashMap<String, String>,
-}
-
-impl LabelNameCollisionGuard<'_> {
-    fn check_and_record(&mut self, canonical_name: &str, escaped_name: &str) -> Result<()> {
-        if let Some(existing_name) = self.existing.and_then(|existing| existing.get(escaped_name)) {
-            return Err(Error::duplicated("label names collide after escaping")
-                .with_context("escaped_label", escaped_name)
-                .with_context("existing_label", existing_name)
-                .with_context("conflicting_label", canonical_name));
+    fn encode(&mut self, name: &str, value: &dyn EncodeLabelValue) -> Result<()> {
+        if value.skip_encoding() {
+            return Ok(());
         }
 
-        if let Some(existing_name) = self.seen.get(escaped_name) {
-            return Err(Error::duplicated("label names collide after escaping")
-                .with_context("escaped_label", escaped_name)
-                .with_context("existing_label", existing_name)
-                .with_context("conflicting_label", canonical_name));
+        let escaped_name = escape_label_name(name, self.name_policy)?;
+        if let Some(seen) = self.collision_seen.as_deref_mut() {
+            if let Some(existing_name) = seen.get(escaped_name.as_ref()) {
+                return Err(Error::duplicated("label names collide after escaping")
+                    .with_context("escaped_label", escaped_name.as_ref())
+                    .with_context("existing_label", existing_name)
+                    .with_context("conflicting_label", name));
+            }
+            seen.insert(escaped_name.as_ref().to_owned(), name.to_owned());
         }
 
-        self.seen.insert(escaped_name.to_owned(), canonical_name.to_owned());
+        if self.wrote_any {
+            self.writer.write_str(",")?;
+        } else {
+            self.wrote_any = true;
+        }
+
+        self.writer.write_str(escaped_name.as_ref())?;
+        self.writer.write_str("=\"")?;
+        value.encode(&mut LabelValueEncoder { writer: self.writer })?;
+        self.writer.write_str("\"")?;
         Ok(())
-    }
-}
-
-struct LabelEncoder<'a, 'b, W> {
-    writer: &'a mut W,
-    first: bool,
-
-    name_policy: NamePolicy,
-    collision_guard: Option<LabelNameCollisionGuard<'b>>,
-}
-
-impl<W> LabelEncoder<'_, '_, W>
-where
-    W: fmt::Write,
-{
-    fn encode_escaped_label_value(&mut self, value: &str) -> Result<()> {
-        write_escaped_label_value(self.writer, value)
     }
 }
 
 macro_rules! encode_integer_value_impls {
-    ($($integer:ty),*) => (
-        paste::paste! { $(
-            #[inline]
-            fn [<encode_ $integer _value>](&mut self, value: $integer) -> Result<()> {
-                self.writer.write_str("=\"")?;
-                self.writer.write_str(itoa::Buffer::new().format(value))?;
-                self.writer.write_str("\"")?;
-                Ok(())
-            }
-        )* }
-    )
-}
-
-macro_rules! encode_float_value_impls {
-    ($($float:ty),*) => (
-        paste::paste! { $(
-            #[inline]
-            fn [<encode_ $float _value>](&mut self, value: $float) -> Result<()> {
-                self.writer.write_str("=\"")?;
-                self.writer.write_str(zmij::Buffer::new().format(value))?;
-                self.writer.write_str("\"")?;
-                Ok(())
-            }
-        )* }
-    )
-}
-
-impl<W> encoder::LabelEncoder for LabelEncoder<'_, '_, W>
-where
-    W: fmt::Write,
-{
-    #[inline]
-    fn encode_label_name(&mut self, name: &str) -> Result<()> {
-        if !self.first {
-            self.writer.write_str(",")?;
-        }
-
-        let escaped_name = escape_label_name(name, self.name_policy)?;
-
-        if let Some(collision_guard) = self.collision_guard.as_mut() {
-            collision_guard.check_and_record(name, escaped_name.as_ref())?;
-        }
-
-        self.writer.write_str(escaped_name.as_ref())?;
-        Ok(())
-    }
-
-    #[inline]
-    fn encode_str_value(&mut self, value: &str) -> Result<()> {
-        self.writer.write_str("=\"")?;
-        self.encode_escaped_label_value(value)?;
-        self.writer.write_str("\"")?;
-        Ok(())
-    }
-
-    #[inline]
-    fn encode_bool_value(&mut self, value: bool) -> Result<()> {
-        self.writer.write_str("=\"")?;
-        self.writer.write_str(if value { "true" } else { "false" })?;
-        self.writer.write_str("\"")?;
-        Ok(())
-    }
-
-    encode_integer_value_impls! {
-        i8, i16, i32, i64, i128, isize,
-        u8, u16, u32, u64, u128, usize
-    }
-
-    encode_float_value_impls! { f32, f64 }
-}
-
-macro_rules! encode_integer_number_impls {
     ($($integer:ty),*) => (
         paste::paste! { $(
             #[inline]
@@ -1074,7 +904,7 @@ macro_rules! encode_integer_number_impls {
     )
 }
 
-macro_rules! encode_float_number_impls {
+macro_rules! encode_float_value_impls {
     ($($float:ty),*) => (
         paste::paste! { $(
             #[inline]
@@ -1086,6 +916,34 @@ macro_rules! encode_float_number_impls {
     )
 }
 
+struct LabelValueEncoder<'a, W> {
+    writer: &'a mut W,
+}
+
+impl<W> encoder::LabelValueEncoder for LabelValueEncoder<'_, W>
+where
+    W: fmt::Write,
+{
+    #[inline]
+    fn encode_str(&mut self, value: &str) -> Result<()> {
+        write_escaped_label_value(self.writer, value)
+    }
+
+    #[inline]
+    fn encode_bool(&mut self, value: bool) -> Result<()> {
+        self.writer.write_str(if value { "true" } else { "false" })?;
+        Ok(())
+    }
+
+    encode_integer_value_impls! {
+        i64, i128, u64, u128
+    }
+
+    encode_float_value_impls! {
+        f32, f64
+    }
+}
+
 struct UnknownValueEncoder<'a, W> {
     writer: &'a mut W,
 }
@@ -1094,11 +952,11 @@ impl<W> encoder::UnknownValueEncoder for UnknownValueEncoder<'_, W>
 where
     W: fmt::Write,
 {
-    encode_integer_number_impls! {
+    encode_integer_value_impls! {
         i32, i64, isize, u32
     }
 
-    encode_float_number_impls! {
+    encode_float_value_impls! {
         f32, f64
     }
 }
@@ -1111,11 +969,11 @@ impl<W> encoder::GaugeValueEncoder for GaugeValueEncoder<'_, W>
 where
     W: fmt::Write,
 {
-    encode_integer_number_impls! {
+    encode_integer_value_impls! {
         i32, i64, isize
     }
 
-    encode_float_number_impls! {
+    encode_float_value_impls! {
         f32, f64
     }
 }
@@ -1128,11 +986,11 @@ impl<W> encoder::CounterValueEncoder for CounterValueEncoder<'_, W>
 where
     W: fmt::Write,
 {
-    encode_integer_number_impls! {
+    encode_integer_value_impls! {
         u32, u64, usize
     }
 
-    encode_float_number_impls! {
+    encode_float_value_impls! {
         f32, f64
     }
 }
@@ -1160,17 +1018,10 @@ where
         // # { labels } value [timestamp]
         self.writer.write_str(" # {")?;
 
-        if self.check_label_name_collisions {
-            let mut collision_seen = HashMap::new();
-            labels.encode(&mut LabelSetEncoder::new_with_collision_tracking(
-                self.writer,
-                self.name_policy,
-                None,
-                &mut collision_seen,
-            ))?;
-        } else {
-            labels.encode(&mut LabelSetEncoder::new(self.writer, self.name_policy))?;
-        }
+        let mut collision_seen = self.check_label_name_collisions.then(HashMap::new);
+        let mut encoder =
+            LabelSetEncoder::new(self.writer, self.name_policy, collision_seen.as_mut());
+        labels.encode(&mut encoder)?;
 
         self.writer.write_str("} ")?;
 

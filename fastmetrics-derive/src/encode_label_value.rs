@@ -32,7 +32,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                     let variant_str = variant_name.to_string();
 
                     Ok(quote! {
-                        #name::#variant_name => encoder.encode_str_value(&#variant_str)?
+                        #name::#variant_name => encoder.encode_str(&#variant_str)?
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
@@ -40,7 +40,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             quote! {
                 #[automatically_derived]
                 impl #impl_generics ::fastmetrics::encoder::EncodeLabelValue for #name #ty_generics #where_clause {
-                    fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelEncoder) -> ::fastmetrics::error::Result<()> {
+                    fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelValueEncoder) -> ::fastmetrics::error::Result<()> {
                         match self {
                             #(#variant_arms,)*
                         }
@@ -64,7 +64,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                 quote! {
                     #[automatically_derived]
                     impl #impl_generics ::fastmetrics::encoder::EncodeLabelValue for #name #ty_generics #where_clause {
-                        fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelEncoder) -> ::fastmetrics::error::Result<()> {
+                        fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelValueEncoder) -> ::fastmetrics::error::Result<()> {
                             ::fastmetrics::encoder::EncodeLabelValue::encode(&self.0, encoder)
                         }
 

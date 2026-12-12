@@ -71,8 +71,8 @@ cfg_if::cfg_if! {
 ///
 /// impl EncodeLabelSet for HttpLabels {
 ///     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-///         encoder.encode(&("method", self.method))?;
-///         encoder.encode(&("status", self.status))?;
+///         encoder.encode("method", &self.method)?;
+///         encoder.encode("status", &self.status)?;
 ///         Ok(())
 ///     }
 /// }
@@ -167,8 +167,8 @@ impl<LS, M, S> Family<LS, M, S> {
     ///
     /// impl EncodeLabelSet for Labels {
     ///     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-    ///         encoder.encode(&("region", self.region))?;
-    ///         encoder.encode(&("status", self.status))?;
+    ///         encoder.encode("region", &self.region)?;
+    ///         encoder.encode("status", &self.status)?;
     ///         Ok(())
     ///     }
     /// }
@@ -212,7 +212,7 @@ impl<LS, M, S> Family<LS, M, S> {
     ///
     /// impl EncodeLabelSet for Labels {
     ///     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-    ///         encoder.encode(&("method", self.method))?;
+    ///         encoder.encode("method", &self.method)?;
     ///         Ok(())
     ///     }
     /// }
@@ -279,8 +279,8 @@ impl<LS, M, S> Family<LS, M, S> {
     ///
     /// impl EncodeLabelSet for Labels {
     ///     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-    ///         encoder.encode(&("method", self.method))?;
-    ///         encoder.encode(&("status", self.status))?;
+    ///         encoder.encode("method", &self.method)?;
+    ///         encoder.encode("status", &self.status)?;
     ///         Ok(())
     ///     }
     /// }
@@ -357,8 +357,8 @@ impl<LS, M, S> Family<LS, M, S> {
     ///
     /// impl EncodeLabelSet for Labels {
     ///     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-    ///         encoder.encode(&("method", self.method))?;
-    ///         encoder.encode(&("status", self.status))?;
+    ///         encoder.encode("method", &self.method)?;
+    ///         encoder.encode("status", &self.status)?;
     ///         Ok(())
     ///     }
     /// }
@@ -448,7 +448,7 @@ where
 mod tests {
     use super::*;
     use crate::{
-        encoder::{EncodeLabelSet, EncodeLabelValue, LabelEncoder, LabelSetEncoder},
+        encoder::{EncodeLabelSet, EncodeLabelValue, LabelSetEncoder, LabelValueEncoder},
         metrics::{
             check_text_encoding,
             counter::{Counter, LazyCounter},
@@ -477,18 +477,18 @@ mod tests {
 
     impl EncodeLabelSet for Labels {
         fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-            encoder.encode(&("method", &self.method))?;
-            encoder.encode(&("status", self.status))?;
-            encoder.encode(&("error", self.error))?;
+            encoder.encode("method", &self.method)?;
+            encoder.encode("status", &self.status)?;
+            encoder.encode("error", &self.error)?;
             Ok(())
         }
     }
 
     impl EncodeLabelValue for Method {
-        fn encode(&self, encoder: &mut dyn LabelEncoder) -> Result<()> {
+        fn encode(&self, encoder: &mut dyn LabelValueEncoder) -> Result<()> {
             match self {
-                Self::Get => encoder.encode_str_value("GET"),
-                Self::Put => encoder.encode_str_value("PUT"),
+                Self::Get => encoder.encode_str("GET"),
+                Self::Put => encoder.encode_str("PUT"),
             }
         }
     }

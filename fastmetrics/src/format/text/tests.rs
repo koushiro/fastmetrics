@@ -6,6 +6,7 @@ use crate::{
         counter::Counter,
         family::Family,
         gauge_histogram::GaugeHistogram,
+        histogram::Histogram,
         info::Info,
         state_set::{StateSet, StateSetValue},
         unknown::Unknown,
@@ -332,8 +333,8 @@ fn v1_dots_rejects_family_label_name_collisions_after_escaping() {
 
     impl EncodeLabelSet for CollisionLabels {
         fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-            encoder.encode(&("a-b", self.left))?;
-            encoder.encode(&("a/b", self.right))?;
+            encoder.encode("a-b", &self.left)?;
+            encoder.encode("a/b", &self.right)?;
             Ok(())
         }
     }
@@ -509,4 +510,75 @@ fn legacy_profiles_reject_exemplar_label_name_collisions_after_escaping() {
 
     assert_eq!(err.kind(), ErrorKind::Duplicated);
     assert_eq!(err.message(), "label names collide after escaping");
+}
+
+#[test]
+fn skipped_optional_labels_do_not_emit_stray_commas_or_empty_braces() {
+    #[derive(Clone, Eq, PartialEq, Hash)]
+    struct OptionalLabels {
+        first: Option<&'static str>,
+        second: Option<&'static str>,
+    }
+
+    impl LabelSetSchema for OptionalLabels {
+        fn names() -> Option<&'static [&'static str]> {
+            Some(&["first", "second"])
+        }
+    }
+
+    impl EncodeLabelSet for OptionalLabels {
+        fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
+            encoder.encode("first", &self.first)?;
+            encoder.encode("second", &self.second)?;
+            Ok(())
+        }
+    }
+
+    // Without const labels
+    let mut registry = Registry::default();
+    let counters = Family::<OptionalLabels, Counter>::default();
+    counters.with_or_new(&OptionalLabels { first: None, second: Some("200") }, |c| c.inc());
+    counters.with_or_new(&OptionalLabels { first: None, second: None }, |c| c.inc_by(2));
+    registry.register("requests", "help", counters).unwrap();
+
+    let hists = Family::<OptionalLabels, Histogram>::new(|| Histogram::new([1.0]));
+    hists.with_or_new(&OptionalLabels { first: None, second: Some("200") }, |h| h.observe(0.5));
+    hists.with_or_new(&OptionalLabels { first: None, second: None }, |h| h.observe(0.5));
+    registry.register("latency", "help", hists).unwrap();
+
+    let mut output = String::new();
+    encode(&mut output, &registry, TextProfile::default()).unwrap();
+
+    assert!(output.contains("requests_total{second=\"200\"} 1\n"), "unexpected output:\n{output}");
+    assert!(output.contains("requests_total 2\n"), "unexpected output:\n{output}");
+    assert!(
+        output.contains("latency_bucket{second=\"200\",le=\"1.0\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(output.contains("latency_bucket{le=\"1.0\"} 1\n"), "unexpected output:\n{output}");
+    assert!(output.contains("latency_count 1\n"), "unexpected output:\n{output}");
+
+    // With const labels
+    let mut registry = Registry::builder().with_const_labels([("env", "prod")]).build().unwrap();
+    let counters = Family::<OptionalLabels, Counter>::default();
+    counters.with_or_new(&OptionalLabels { first: None, second: Some("200") }, |c| c.inc());
+    counters.with_or_new(&OptionalLabels { first: None, second: None }, |c| c.inc_by(2));
+    registry.register("requests", "help", counters).unwrap();
+
+    let hists = Family::<OptionalLabels, Histogram>::new(|| Histogram::new([1.0]));
+    hists.with_or_new(&OptionalLabels { first: None, second: None }, |h| h.observe(0.5));
+    registry.register("latency", "help", hists).unwrap();
+
+    output.clear();
+    encode(&mut output, &registry, TextProfile::default()).unwrap();
+
+    assert!(
+        output.contains("requests_total{env=\"prod\",second=\"200\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(output.contains("requests_total{env=\"prod\"} 2\n"), "unexpected output:\n{output}");
+    assert!(
+        output.contains("latency_bucket{env=\"prod\",le=\"1.0\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
 }
