@@ -3,8 +3,8 @@ use std::time::Duration;
 use super::{prometheus_data_model, wire};
 use crate::{
     encoder::{
-        self, EncodeCounterValue, EncodeExemplar, EncodeGaugeValue, EncodeLabel, EncodeLabelSet,
-        EncodeMetric, EncodeUnknownValue,
+        self, EncodeCounterValue, EncodeExemplar, EncodeGaugeValue, EncodeLabelSet,
+        EncodeLabelValue, EncodeMetric, EncodeUnknownValue,
     },
     error::{Error, Result},
     raw::{Metadata, MetricType, bucket::Bucket, quantile::Quantile},
@@ -328,54 +328,41 @@ fn timestamp_millis(duration: Duration) -> i64 {
 #[derive(Default)]
 struct Labels {
     bytes: Vec<u8>,
-    label: Label,
+    value_buf: String,
 }
 
 impl Labels {
     fn append(&mut self, name: &str, value: &str) {
-        let len = wire::message_len(1, name.len()) + wire::message_len(2, value.len());
-        wire::message_header(&mut self.bytes, 1, len);
-        wire::string(&mut self.bytes, 1, name);
-        wire::string(&mut self.bytes, 2, value);
+        append_label(&mut self.bytes, name, value);
     }
+}
+
+fn append_label(bytes: &mut Vec<u8>, name: &str, value: &str) {
+    let len = wire::message_len(1, name.len()) + wire::message_len(2, value.len());
+    wire::message_header(bytes, 1, len);
+    wire::string(bytes, 1, name);
+    wire::string(bytes, 2, value);
 }
 
 impl encoder::LabelSetEncoder for Labels {
-    fn encode(&mut self, label: &dyn EncodeLabel) -> Result<()> {
-        self.label.name.clear();
-        self.label.value.clear();
-        self.label.has_name = false;
-        self.label.has_value = false;
-        label.encode(&mut self.label)?;
-        if !self.label.has_name && !self.label.has_value {
+    fn encode(&mut self, name: &str, value: &dyn EncodeLabelValue) -> Result<()> {
+        if value.skip_encoding() {
             return Ok(());
         }
-        let len = if self.label.has_name { wire::message_len(1, self.label.name.len()) } else { 0 }
-            + if self.label.has_value { wire::message_len(2, self.label.value.len()) } else { 0 };
-        wire::message_header(&mut self.bytes, 1, len);
-        if self.label.has_name {
-            wire::string(&mut self.bytes, 1, &self.label.name);
-        }
-        if self.label.has_value {
-            wire::string(&mut self.bytes, 2, &self.label.value);
-        }
+        self.value_buf.clear();
+        value.encode(&mut LabelValueEncoder { buf: &mut self.value_buf })?;
+        append_label(&mut self.bytes, name, &self.value_buf);
         Ok(())
     }
-}
-
-#[derive(Default)]
-struct Label {
-    name: String,
-    value: String,
-    has_name: bool,
-    has_value: bool,
 }
 
 macro_rules! encode_integer_value_impls {
     ($($integer:ty),*) => (
         paste::paste! { $(
-            fn [<encode_ $integer _value>](&mut self, value: $integer) -> Result<()> {
-                self.encode_str_value(itoa::Buffer::new().format(value))
+            #[inline]
+            fn [<encode_ $integer>](&mut self, value: $integer) -> Result<()> {
+                self.buf.push_str(itoa::Buffer::new().format(value));
+                Ok(())
             }
         )* }
     )
@@ -384,36 +371,39 @@ macro_rules! encode_integer_value_impls {
 macro_rules! encode_float_value_impls {
     ($($float:ty),*) => (
         paste::paste! { $(
-            fn [<encode_ $float _value>](&mut self, value: $float) -> Result<()> {
-                self.encode_str_value(zmij::Buffer::new().format(value))
+            #[inline]
+            fn [<encode_ $float>](&mut self, value: $float) -> Result<()> {
+                self.buf.push_str(zmij::Buffer::new().format(value));
+                Ok(())
             }
         )* }
     )
 }
 
-impl encoder::LabelEncoder for Label {
-    fn encode_label_name(&mut self, name: &str) -> Result<()> {
-        self.has_name = true;
-        self.name.push_str(name);
+struct LabelValueEncoder<'a> {
+    buf: &'a mut String,
+}
+
+impl encoder::LabelValueEncoder for LabelValueEncoder<'_> {
+    #[inline]
+    fn encode_str(&mut self, value: &str) -> Result<()> {
+        self.buf.push_str(value);
         Ok(())
     }
 
-    fn encode_str_value(&mut self, value: &str) -> Result<()> {
-        self.has_value = true;
-        self.value.push_str(value);
+    #[inline]
+    fn encode_bool(&mut self, value: bool) -> Result<()> {
+        self.buf.push_str(if value { "true" } else { "false" });
         Ok(())
-    }
-
-    fn encode_bool_value(&mut self, value: bool) -> Result<()> {
-        self.encode_str_value(if value { "true" } else { "false" })
     }
 
     encode_integer_value_impls! {
-        i8, i16, i32, i64, i128, isize,
-        u8, u16, u32, u64, u128, usize
+        i64, i128, u64, u128
     }
 
-    encode_float_value_impls! { f32, f64 }
+    encode_float_value_impls! {
+        f32, f64
+    }
 }
 
 #[derive(Default)]
@@ -430,6 +420,7 @@ impl Exemplar {
         self.labels.bytes.clear();
         self.value = None;
         self.timestamp = None;
+
         source.encode(self)?;
         self.bytes.extend_from_slice(&self.labels.bytes);
         if let Some(value) = self.value {

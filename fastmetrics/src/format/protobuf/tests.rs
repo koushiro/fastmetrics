@@ -11,7 +11,7 @@ use prost_types::Timestamp;
 
 use super::{ProtobufProfile, encode, encode_with, prometheus_data_model as proto};
 use crate::{
-    encoder::{self, EncodeExemplar, EncodeLabel, EncodeLabelSet, EncodeMetric},
+    encoder::{self, EncodeExemplar, EncodeLabelSet, EncodeLabelValue, EncodeMetric},
     error::{Error, Result},
     metrics::{counter::Counter, family::Family, info::Info, lazy_group::LazyGroup},
     raw::{MetricLabelSet, MetricType, TypedMetric, bucket::Bucket, quantile::Quantile},
@@ -256,22 +256,20 @@ struct TestLabels;
 
 impl EncodeLabelSet for TestLabels {
     fn encode(&self, encoder: &mut dyn encoder::LabelSetEncoder) -> Result<()> {
-        encoder.encode(&ChunkedLabel)?;
-        encoder.encode(&("integer", u128::MAX))?;
-        encoder.encode(&("float", -0.0_f32))?;
-        encoder.encode(&("bool", true))?;
-        encoder.encode(&("missing", None::<u8>))
+        encoder.encode("method", &ChunkedValue)?;
+        encoder.encode("integer", &u128::MAX)?;
+        encoder.encode("float", &-0.0_f32)?;
+        encoder.encode("bool", &true)?;
+        encoder.encode("missing", &None::<u8>)
     }
 }
 
-struct ChunkedLabel;
+struct ChunkedValue;
 
-impl EncodeLabel for ChunkedLabel {
-    fn encode(&self, encoder: &mut dyn encoder::LabelEncoder) -> Result<()> {
-        encoder.encode_label_name("met")?;
-        encoder.encode_label_name("hod")?;
-        encoder.encode_str_value("G")?;
-        encoder.encode_str_value("ET")
+impl EncodeLabelValue for ChunkedValue {
+    fn encode(&self, encoder: &mut dyn encoder::LabelValueEncoder) -> Result<()> {
+        encoder.encode_str("G")?;
+        encoder.encode_str("ET")
     }
 }
 

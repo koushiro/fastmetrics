@@ -56,29 +56,8 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             };
 
             Ok(quote! {
-                encoder.encode(&(#field_name_tokens, &self.#ident))?
+                encoder.encode(#field_name_tokens, &self.#ident)?
             })
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let is_empty_exprs = parsed_fields
-        .iter()
-        .map(|(field, attrs)| {
-            let ident = field.ident.as_ref().expect("fields must be named");
-
-            if attrs.label.skip {
-                // Skipped field contributes nothing
-                Ok(quote! { true })
-            } else if attrs.label.flatten {
-                Ok(quote! {
-                    ::fastmetrics::encoder::EncodeLabelSet::is_empty(&self.#ident)
-                })
-            } else {
-                Ok(quote! {{
-                    use ::fastmetrics::encoder::EncodeLabelValue;
-                    EncodeLabelValue::skip_encoding(&self.#ident)
-                }})
-            }
         })
         .collect::<Result<Vec<_>>>()?;
 
@@ -87,16 +66,9 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::fastmetrics::encoder::EncodeLabelSet for #name #ty_generics #where_clause {
             fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelSetEncoder) -> ::fastmetrics::error::Result<()> {
-                use ::fastmetrics::encoder::EncodeLabel;
-
                 #(#encode_stmts;)*
 
                 ::core::result::Result::Ok(())
-            }
-
-            #[inline]
-            fn is_empty(&self) -> bool {
-                true #(&& #is_empty_exprs)*
             }
         }
     };

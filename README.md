@@ -43,7 +43,7 @@ Implement the label traits explicitly and register each metric with `Registry`:
 
 ```rust
 use fastmetrics::{
-    encoder::{EncodeLabel, EncodeLabelSet, EncodeLabelValue, LabelEncoder, LabelSetEncoder},
+    encoder::{EncodeLabelSet, EncodeLabelValue, LabelSetEncoder, LabelValueEncoder},
     error::Result,
     format::text::{self, TextProfile},
     metrics::{counter::Counter, family::Family},
@@ -65,8 +65,8 @@ impl LabelSetSchema for Labels {
 
 impl EncodeLabelSet for Labels {
     fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
-        encoder.encode(&("method", &self.method))?;
-        encoder.encode(&("status", &self.status))?;
+        encoder.encode("method", &self.method)?;
+        encoder.encode("status", &self.status)?;
         Ok(())
     }
 }
@@ -78,10 +78,10 @@ enum Method {
 }
 
 impl EncodeLabelValue for Method {
-    fn encode(&self, encoder: &mut dyn LabelEncoder) -> Result<()> {
+    fn encode(&self, encoder: &mut dyn LabelValueEncoder) -> Result<()> {
         match self {
-            Self::Get => encoder.encode_str_value("Get"),
-            Self::Put => encoder.encode_str_value("Put"),
+            Self::Get => encoder.encode_str("Get"),
+            Self::Put => encoder.encode_str("Put"),
         }
     }
 }
