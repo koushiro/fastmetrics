@@ -327,22 +327,24 @@ impl Registry {
         // Check the metric unit format
         let unit = unit.map(Into::into);
         let metric_type = <M as TypedMetric>::TYPE;
-        if let Some(Unit::Other(unit)) = unit.as_ref() {
-            validate_unit(unit.as_ref()).map_err(|err| {
-                Error::invalid(err.to_string())
-                    .with_context("metric", &name)
-                    .with_context("unit", unit)
-            })?;
-
+        if let Some(unit) = unit.as_ref() {
             // Check if metric type requires empty unit
             match metric_type {
                 MetricType::StateSet | MetricType::Info | MetricType::Unknown => {
                     return Err(Error::invalid("metric must have an empty unit string")
                         .with_context("metric", name)
                         .with_context("type", metric_type)
-                        .with_context("unit", unit));
+                        .with_context("unit", unit.as_str()));
                 },
                 _ => {},
+            }
+
+            if let Unit::Other(unit) = unit {
+                validate_unit(unit.as_ref()).map_err(|err| {
+                    Error::invalid(err.to_string())
+                        .with_context("metric", &name)
+                        .with_context("unit", unit)
+                })?;
             }
         }
 
