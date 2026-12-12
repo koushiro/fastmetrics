@@ -7,8 +7,13 @@ use std::{
     fmt,
 };
 
-/// Result that is a wrapper of `Result<T, fastmetrics::Error>`
+const _: () = assert!(std::mem::size_of::<Result<()>>() == std::mem::size_of::<usize>());
+
+/// Result that is a wrapper of `Result<T, fastmetrics::Error>`.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// The boxed, thread-safe source error type.
+pub type ErrorSource = Box<dyn StdError + Send + Sync + 'static>;
 
 /// All kinds of error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,13 +49,15 @@ impl ErrorKind {
 }
 
 /// The error struct returned by all fastmetrics functions.
-pub struct Error {
+pub struct Error(Box<ErrorInner>);
+
+struct ErrorInner {
     kind: ErrorKind,
     message: Cow<'static, str>,
     context: Vec<(&'static str, String)>,
 
-    source: Option<anyhow::Error>,
-    backtrace: Option<Box<Backtrace>>,
+    source: Option<ErrorSource>,
+    backtrace: Option<Backtrace>,
 }
 
 impl fmt::Debug for Error {
@@ -58,37 +65,32 @@ impl fmt::Debug for Error {
         if f.alternate() {
             return f
                 .debug_struct("Error")
-                .field("kind", &self.kind)
-                .field("message", &self.message)
-                .field("context", &self.context)
-                .field("source", &self.source)
+                .field("kind", &self.0.kind)
+                .field("message", &self.0.message)
+                .field("context", &self.0.context)
+                .field("source", &self.0.source)
                 .finish();
         }
 
-        write!(f, "{}", self.kind)?;
-        if !self.message.is_empty() {
-            write!(f, " => {}", self.message)?;
+        write!(f, "{}", self.0.kind)?;
+        if !self.0.message.is_empty() {
+            write!(f, ": {}", self.0.message)?;
         }
         writeln!(f)?;
 
-        if !self.context.is_empty() {
-            writeln!(f)?;
+        if !self.0.context.is_empty() {
             writeln!(f, "Context:")?;
-            for (k, v) in self.context.iter() {
-                writeln!(f, "   {k}: {v}")?;
+            for (key, value) in &self.0.context {
+                writeln!(f, "    {key}: {value}")?;
             }
         }
 
-        if let Some(source) = &self.source {
-            writeln!(f)?;
-            writeln!(f, "Source:")?;
-            writeln!(f, "   {source:#}")?;
+        if let Some(source) = &self.0.source {
+            writeln!(f, "Source: {source}")?;
         }
 
-        if let Some(backtrace) = &self.backtrace {
-            writeln!(f)?;
-            writeln!(f, "Backtrace:")?;
-            writeln!(f, "{backtrace}")?;
+        if let Some(backtrace) = &self.0.backtrace {
+            writeln!(f, "Backtrace:\n{backtrace}")?;
         }
 
         Ok(())
@@ -97,28 +99,20 @@ impl fmt::Debug for Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.kind)?;
-
-        if !self.context.is_empty() {
-            write!(f, ", context: {{ ")?;
-            write!(
-                f,
-                "{}",
-                self.context
-                    .iter()
-                    .map(|(k, v)| format!("{k}: {v}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )?;
-            write!(f, " }}")?;
+        write!(f, "{}", self.0.kind)?;
+        if !self.0.message.is_empty() {
+            write!(f, ": {}", self.0.message)?;
         }
 
-        if !self.message.is_empty() {
-            write!(f, " => {}", self.message)?;
-        }
-
-        if let Some(source) = &self.source {
-            write!(f, ", source: {source}")?;
+        if !self.0.context.is_empty() {
+            f.write_str(" { ")?;
+            for (index, (key, value)) in self.0.context.iter().enumerate() {
+                if index > 0 {
+                    f.write_str(", ")?;
+                }
+                write!(f, "{key}={value}")?;
+            }
+            f.write_str(" }")?;
         }
 
         Ok(())
@@ -127,14 +121,14 @@ impl fmt::Display for Error {
 
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        self.source.as_ref().map(|v| v.as_ref())
+        self.0.source.as_deref().map(|err| err as &(dyn StdError + 'static))
     }
 }
 
 impl Error {
     /// Create a new [`Error`] with error kind and message.
     pub fn new(kind: ErrorKind, message: impl Into<Cow<'static, str>>) -> Self {
-        Self {
+        Self(Box::new(ErrorInner {
             kind,
             message: message.into(),
             context: Vec::new(),
@@ -145,10 +139,8 @@ impl Error {
                 // `Backtrace::capture()` will check if backtrace has been enabled internally.
                 // It's zero cost if backtrace is disabled.
                 .then(Backtrace::capture)
-                // We only keep captured backtrace to avoid an extra box.
-                .filter(|bt| bt.status() == BacktraceStatus::Captured)
-                .map(Box::new),
-        }
+                .filter(|bt| bt.status() == BacktraceStatus::Captured),
+        }))
     }
 
     /// Create a new unexpected [`Error`] with message.
@@ -171,9 +163,24 @@ impl Error {
         Self::new(ErrorKind::Duplicated, message)
     }
 
+    /// Returns the kind of the error.
+    pub const fn kind(&self) -> ErrorKind {
+        self.0.kind
+    }
+
+    /// Returns the message of the error.
+    pub fn message(&self) -> &str {
+        &self.0.message
+    }
+
+    /// Returns the error context entries.
+    pub fn context(&self) -> &[(&'static str, String)] {
+        &self.0.context
+    }
+
     /// Add more context in error.
-    pub fn with_context(mut self, key: &'static str, value: impl ToString) -> Self {
-        self.context.push((key, value.to_string()));
+    pub(crate) fn with_context(mut self, key: &'static str, value: impl ToString) -> Self {
+        self.0.context.push((key, value.to_string()));
         self
     }
 
@@ -181,21 +188,11 @@ impl Error {
     ///
     /// # Notes
     ///
-    /// If the source has been set, we will raise a panic here.
-    pub fn set_source(mut self, src: impl Into<anyhow::Error>) -> Self {
-        debug_assert!(self.source.is_none(), "the source error has been set");
-        self.source = Some(src.into());
+    /// If the source has been set, we will raise a debug assertion failure here.
+    pub(crate) fn set_source(mut self, src: impl Into<ErrorSource>) -> Self {
+        debug_assert!(self.0.source.is_none(), "the source error has been set");
+        self.0.source = Some(src.into());
         self
-    }
-
-    /// Returns the kind of the error.
-    pub fn kind(&self) -> ErrorKind {
-        self.kind
-    }
-
-    /// Returns the message of the error.
-    pub fn message(&self) -> &str {
-        &self.message
     }
 }
 
