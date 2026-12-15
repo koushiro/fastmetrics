@@ -103,10 +103,9 @@ pub trait EncodeMetric: Send + Sync {
     /// lines for the metric family will not be rendered.
     ///
     /// The definition of "empty" depends on the metric type:
-    /// - `Counter`, `Gauge`, `Histogram` and `GaugeHistogram` are never considered empty.
-    ///   A value of `0` is a valid and meaningful state that should be exposed.
-    ///   An unobserved `Histogram` is still represented with a `_count` of `0`, a `_sum` of `0`,
-    ///   and bucket counts of `0`.
+    /// - `Counter`, `Gauge`, `Histogram` and `GaugeHistogram` are never considered empty. A value
+    ///   of `0` is a valid and meaningful state that should be exposed. An unobserved `Histogram`
+    ///   is still represented with a `_count` of `0`, a `_sum` of `0`, and bucket counts of `0`.
     /// - `StateSet` and `Info` are never considered empty.
     /// - A `Summary` might be considered empty if it has not recorded any observations.
     /// - A `Family` is empty if it contains no labeled metrics.

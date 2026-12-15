@@ -3,9 +3,9 @@ use std::fmt;
 /// Validation strategy for metric and label names at registry registration time.
 ///
 /// - [`NameRule::Legacy`] enforces the legacy OpenMetrics ABNF name rules.
-/// - [`NameRule::Utf8`] accepts UTF-8 names and rejects control/whitespace and
-///   text-delimiter characters, while deferring escaping/scheme-specific
-///   compatibility checks to exposition-time encoding.
+/// - [`NameRule::Utf8`] accepts UTF-8 names and rejects control/whitespace and text-delimiter
+///   characters, while deferring escaping/scheme-specific compatibility checks to exposition-time
+///   encoding.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum NameRule {

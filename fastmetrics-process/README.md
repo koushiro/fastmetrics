@@ -31,8 +31,7 @@ fn main() -> Result<()> {
     let metrics = ProcessMetrics::default();
 
     // Standard Prometheus-style names: `process_*`
-    let process = registry.subsystem("process")?;
-    metrics.register(process)?;
+    registry.with_subsystem("process", |process| metrics.register(process))?;
 
     Ok(())
 }
@@ -50,9 +49,9 @@ System information is initialized once per process. Constructing `ProcessMetrics
 ## Exposed metrics
 
 This crate registers **base names** so you can choose your prefixing strategy
-(for example, register into `registry.subsystem("process")?` to get `process_*` names).
+(for example, register inside `registry.with_subsystem("process", |r| metrics.register(r))?` to get `process_*` names).
 
-- Register into `registry.subsystem("process")?` to get `process_*` names.
+- Register inside `registry.with_subsystem("process", |r| metrics.register(r))?` to get `process_*` names.
 - Register at root to get unprefixed names (useful if you already have a namespace that should prefix everything).
 
 Registered base names:

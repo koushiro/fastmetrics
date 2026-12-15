@@ -42,24 +42,12 @@ where
     }
 
     fn encode(&mut self) -> Result<()> {
-        // Family-name collision checks are only needed for UTF-8 identifiers,
-        // because lossy rewrites are injective for legacy identifiers.
-        let check_escaped_family_name_collisions =
-            self.registry.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy();
-        let check_counter_sample_name_collisions = self.config.append_counter_total_suffix;
-
-        if check_escaped_family_name_collisions || check_counter_sample_name_collisions {
-            // mapping: escaped metric family name => canonical metric family name
-            let mut escaped_family_to_canonical = HashMap::new();
-            // mapping: emitted counter sample metric name => canonical metric family name
-            let mut counter_sample_to_canonical = HashMap::new();
-            self.check_family_name_collisions(
-                self.registry,
-                &mut escaped_family_to_canonical,
-                &mut counter_sample_to_canonical,
-                check_escaped_family_name_collisions,
-                check_counter_sample_name_collisions,
-            )?;
+        // Family-name collision checks are only needed for UTF-8 identifiers
+        // with lossy escaping, because canonical collisions (including sample
+        // suffixes and cross-subsystem names) are already rejected at
+        // registration time and non-lossy rewrites are injective.
+        if self.registry.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy() {
+            self.check_family_name_collisions()?;
         }
 
         // Label-name collisions need check only when lossy escaping is used in
@@ -71,11 +59,17 @@ where
         // exemplar label segment. It does not compare with metric labels.
         let check_exemplar_label_name_collisions = self.config.name_policy.is_lossy();
 
-        self.encode_registry(
-            self.registry,
-            check_label_name_collisions,
-            check_exemplar_label_name_collisions,
-        )?;
+        for (family_name, entry) in &self.registry.metrics {
+            MetricFamilyEncoder {
+                writer: self.writer,
+                label_buf: &mut self.label_buf,
+                const_labels: &entry.const_labels,
+                config: self.config,
+                check_label_name_collisions,
+                check_exemplar_label_name_collisions,
+            }
+            .encode(family_name.as_ref(), &entry.metadata, entry.metric.as_ref())?;
+        }
 
         if self.config.emit_eof {
             self.encode_eof()?;
@@ -84,133 +78,123 @@ where
         Ok(())
     }
 
-    fn encode_registry(
-        &mut self,
-        registry: &Registry,
-        check_label_name_collisions: bool,
-        check_exemplar_label_name_collisions: bool,
-    ) -> Result<()> {
-        for (metadata, metric) in &registry.metrics {
-            MetricFamilyEncoder {
-                writer: self.writer,
-                label_buf: &mut self.label_buf,
-                namespace: registry.namespace(),
-                const_labels: registry.constant_labels(),
-                config: self.config,
-                check_label_name_collisions,
-                check_exemplar_label_name_collisions,
-            }
-            .encode(metadata, metric)?;
-        }
-        for subsystem in registry.subsystems.values() {
-            self.encode_registry(
-                subsystem,
-                check_label_name_collisions,
-                check_exemplar_label_name_collisions,
-            )?;
-        }
-        Ok(())
-    }
-
     fn encode_eof(&mut self) -> Result<()> {
         self.writer.write_str("# EOF\n")?;
         Ok(())
     }
 
-    fn check_family_name_collisions(
-        &self,
-        registry: &Registry,
-        escaped_family_to_canonical: &mut HashMap<String, String>,
-        counter_sample_to_canonical: &mut HashMap<String, String>,
-        check_escaped_family_name_collisions: bool,
-        check_counter_sample_name_collisions: bool,
-    ) -> Result<()> {
-        for (metadata, metric) in &registry.metrics {
-            if metric.is_empty() {
+    fn check_family_name_collisions(&self) -> Result<()> {
+        // mapping: escaped metric family name => canonical metric family name
+        let mut escaped_family_to_canonical: HashMap<String, &str> = HashMap::new();
+        // mapping: emitted sample metric name => canonical metric family name
+        let mut escaped_sample_to_canonical: HashMap<String, &str> = HashMap::new();
+
+        for (family_name, entry) in &self.registry.metrics {
+            if entry.metric.is_empty() {
                 continue;
             }
 
-            let canonical_name =
-                metric_name(registry.namespace(), metadata.name(), metadata.unit()).into_owned();
-            let is_counter = metadata.metric_type() == MetricType::Counter;
-            let needs_escaped_name = check_escaped_family_name_collisions
-                || (check_counter_sample_name_collisions && is_counter);
-            let escaped_name = if needs_escaped_name {
-                let escaped = escape_metric_name(
-                    Cow::Borrowed(canonical_name.as_str()),
-                    self.config.name_policy,
-                )?;
-                Some(escaped.into_owned())
-            } else {
-                None
-            };
+            let canonical_name = family_name.as_ref();
+            let escaped_name =
+                escape_metric_name(canonical_name, self.config.name_policy)?.into_owned();
 
-            if check_escaped_family_name_collisions {
-                let escaped_name = escaped_name
-                    .as_ref()
-                    .expect("escaped name required for family collision check");
-                if let Some(existing_name) = escaped_family_to_canonical.get(escaped_name) {
-                    if existing_name != &canonical_name {
-                        return Err(Error::duplicated(
-                            "metric family names collide after escaping",
-                        )
+            if let Some(&existing_name) = escaped_family_to_canonical.get(&escaped_name) {
+                if existing_name != canonical_name {
+                    return Err(Error::duplicated("metric family names collide after escaping")
                         .with_context("escaped_metric", escaped_name)
                         .with_context("existing_metric", existing_name)
-                        .with_context("conflicting_metric", &canonical_name));
-                    }
-                } else {
-                    escaped_family_to_canonical
-                        .insert(escaped_name.clone(), canonical_name.clone());
+                        .with_context("conflicting_metric", canonical_name));
                 }
+            } else {
+                escaped_family_to_canonical.insert(escaped_name.clone(), canonical_name);
             }
 
-            if check_counter_sample_name_collisions && is_counter {
-                // In OpenMetrics profiles counters append `_total` unless
-                // already present. Distinct families like `requests` and
-                // `requests_total` would otherwise emit the same sample metric
-                // name and produce duplicate samples.
-                let escaped_name = escaped_name
-                    .as_ref()
-                    .expect("escaped name required for counter collision check");
-                let sample_name = if canonical_name.ends_with("_total") {
-                    escaped_name.clone()
-                } else {
-                    format!("{escaped_name}_total")
-                };
-
-                if let Some(existing_name) = counter_sample_to_canonical.get(&sample_name) {
-                    if existing_name != &canonical_name {
+            let sample_names = self.collect_escaped_sample_names(
+                canonical_name,
+                &escaped_name,
+                entry.metadata.metric_type(),
+            )?;
+            for sample_name in sample_names {
+                if let Some(&existing_name) = escaped_sample_to_canonical.get(&sample_name) {
+                    if existing_name != canonical_name {
                         return Err(Error::duplicated(
-                            "counter sample names collide after suffix normalization",
+                            "metric sample names collide after escaping",
                         )
                         .with_context("sample_metric", &sample_name)
                         .with_context("existing_metric", existing_name)
-                        .with_context("conflicting_metric", &canonical_name));
+                        .with_context("conflicting_metric", canonical_name));
                     }
                 } else {
-                    counter_sample_to_canonical.insert(sample_name, canonical_name);
+                    escaped_sample_to_canonical.insert(sample_name, canonical_name);
                 }
             }
         }
 
-        for subsystem in registry.subsystems.values() {
-            self.check_family_name_collisions(
-                subsystem,
-                escaped_family_to_canonical,
-                counter_sample_to_canonical,
-                check_escaped_family_name_collisions,
-                check_counter_sample_name_collisions,
-            )?;
-        }
-
         Ok(())
+    }
+
+    fn collect_escaped_sample_names(
+        &self,
+        canonical_name: &str,
+        escaped_name: &str,
+        metric_type: MetricType,
+    ) -> Result<Vec<String>> {
+        let mut names = Vec::with_capacity(4);
+        match metric_type {
+            MetricType::Unknown | MetricType::Gauge | MetricType::StateSet => {
+                names.push(escaped_name.to_owned());
+            },
+            MetricType::Info => {
+                names.push(format!("{escaped_name}_info"));
+            },
+            MetricType::Counter => {
+                if self.config.append_counter_total_suffix && !canonical_name.ends_with("_total") {
+                    names.push(format!("{escaped_name}_total"));
+                } else {
+                    names.push(escaped_name.to_owned());
+                }
+
+                if self.config.emit_created_series {
+                    if let Some(canonical_base) = canonical_name.strip_suffix("_total")
+                        && !canonical_base.is_empty()
+                    {
+                        let escaped_base =
+                            escape_metric_name(canonical_base, self.config.name_policy)?;
+                        names.push(format!("{escaped_base}_created"));
+                    } else {
+                        names.push(format!("{escaped_name}_created"));
+                    }
+                }
+            },
+            MetricType::Histogram => {
+                names.push(format!("{escaped_name}_bucket"));
+                names.push(format!("{escaped_name}_count"));
+                names.push(format!("{escaped_name}_sum"));
+                if self.config.emit_created_series {
+                    names.push(format!("{escaped_name}_created"));
+                }
+            },
+            MetricType::GaugeHistogram => {
+                names.push(format!("{escaped_name}_bucket"));
+                names.push(format!("{escaped_name}_gcount"));
+                names.push(format!("{escaped_name}_gsum"));
+            },
+            MetricType::Summary => {
+                names.push(escaped_name.to_owned());
+                names.push(format!("{escaped_name}_count"));
+                names.push(format!("{escaped_name}_sum"));
+                if self.config.emit_created_series {
+                    names.push(format!("{escaped_name}_created"));
+                }
+            },
+        }
+        Ok(names)
     }
 }
 
 struct MetricFamilyEncoder<'a, W> {
     writer: &'a mut W,
     label_buf: &'a mut String,
-    namespace: Option<&'a str>,
     const_labels: &'a [(Cow<'static, str>, Cow<'static, str>)],
     config: ProfileConfig,
 
@@ -278,17 +262,6 @@ where
     }
 }
 
-fn metric_name<'a>(namespace: Option<&str>, name: &'a str, unit: Option<&Unit>) -> Cow<'a, str> {
-    match (namespace, unit) {
-        (Some(namespace), Some(unit)) => {
-            Cow::Owned(format!("{namespace}_{}_{}", name, unit.as_str()))
-        },
-        (Some(namespace), None) => Cow::Owned(format!("{namespace}_{name}")),
-        (None, Some(unit)) => Cow::Owned(format!("{name}_{}", unit.as_str())),
-        (None, None) => Cow::Borrowed(name),
-    }
-}
-
 fn metric_type_name(metric_type: MetricType, prometheus_type_compat: bool) -> Result<&'static str> {
     if !prometheus_type_compat {
         return Ok(metric_type.as_str());
@@ -316,15 +289,18 @@ impl<W> MetricFamilyEncoder<'_, W>
 where
     W: fmt::Write,
 {
-    fn encode(&mut self, metadata: &Metadata, metric: &dyn EncodeMetric) -> Result<()> {
+    fn encode(
+        &mut self,
+        canonical_metric_name: &str,
+        metadata: &Metadata,
+        metric: &dyn EncodeMetric,
+    ) -> Result<()> {
         if metric.is_empty() {
             // skip empty metric family
             return Ok(());
         }
 
-        let metric_name = metric_name(self.namespace, metadata.name(), metadata.unit());
-        let canonical_metric_name = metric_name.clone();
-        let metric_name = escape_metric_name(metric_name, self.config.name_policy)?;
+        let metric_name = escape_metric_name(canonical_metric_name, self.config.name_policy)?;
         let ty = metric_type_name(metadata.metric_type(), self.config.prometheus_type_compat)?;
 
         self.encode_type(metric_name.as_ref(), ty)?;
@@ -353,7 +329,7 @@ struct MetricEncoder<'a, W> {
     // Escaped [namespace_]name[_unit] used for rendering samples.
     metric_name: Cow<'a, str>,
     // Canonical [namespace_]name[_unit] before profile escaping.
-    canonical_metric_name: Cow<'a, str>,
+    canonical_metric_name: &'a str,
     metric_type: MetricType,
 
     const_labels: &'a [(Cow<'static, str>, Cow<'static, str>)],
@@ -617,7 +593,15 @@ where
     }
 
     fn encode_created(&mut self, created: Duration, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
+        if self.metric_type == MetricType::Counter
+            && let Some(canonical_base) = self.canonical_metric_name.strip_suffix("_total")
+            && !canonical_base.is_empty()
+        {
+            let escaped_base = escape_metric_name(canonical_base, self.config.name_policy)?;
+            self.writer.write_str(escaped_base.as_ref())?;
+        } else {
+            self.encode_metric_name()?;
+        }
         self.writer.write_str("_created")?;
         self.encode_label_set(None)?;
         write_timestamp(&mut self.writer, created, self.config.timestamp_format)?;
@@ -740,11 +724,8 @@ where
         // pre-encode common labels once
         let common_labels = self.encode_common_labels_to_string()?;
 
-        let canonical_state_label = self.canonical_metric_name.clone();
-        let escaped_state_label = self.prepare_additional_label_name(
-            common_labels.as_ref(),
-            canonical_state_label.as_ref(),
-        )?;
+        let escaped_state_label =
+            self.prepare_additional_label_name(common_labels.as_ref(), self.canonical_metric_name)?;
 
         for &(state, enabled) in states {
             self.encode_metric_name()?;
@@ -864,8 +845,8 @@ where
         metric.encode(&mut MetricEncoder {
             writer: self.writer,
             label_buf: self.label_buf,
-            metric_name: self.metric_name.clone(),
-            canonical_metric_name: self.canonical_metric_name.clone(),
+            metric_name: Cow::Borrowed(self.metric_name.as_ref()),
+            canonical_metric_name: self.canonical_metric_name,
             metric_type: self.metric_type,
             const_labels: self.const_labels,
             family_labels: Some(label_set),

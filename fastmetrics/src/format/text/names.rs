@@ -47,11 +47,8 @@ impl NameKind {
     }
 }
 
-pub(super) fn escape_metric_name<'a>(
-    name: Cow<'a, str>,
-    policy: NamePolicy,
-) -> Result<Cow<'a, str>> {
-    escape_name(name, policy, NameKind::Metric)
+pub(super) fn escape_metric_name<'a>(name: &'a str, policy: NamePolicy) -> Result<Cow<'a, str>> {
+    escape_name(Cow::Borrowed(name), policy, NameKind::Metric)
 }
 
 pub(super) fn escape_label_name<'a>(name: &'a str, policy: NamePolicy) -> Result<Cow<'a, str>> {
