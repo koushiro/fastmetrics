@@ -31,8 +31,8 @@ fn main() -> Result<()> {
     let metrics = ProcessMetrics::default();
 
     // Standard Prometheus-style names: `process_*`
-    let process = registry.subsystem("process")?;
-    metrics.register(process)?;
+    let mut process = registry.subsystem("process")?;
+    metrics.register(&mut process)?;
 
     Ok(())
 }

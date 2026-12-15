@@ -182,7 +182,7 @@ fn expected_fixture() -> Vec<proto::MetricFamily> {
         family("app_info_info", "Info", proto::MetricType::Gauge, info),
         proto::MetricFamily {
             unit: Some("seconds".into()),
-            ..family("app_histogram", "Histogram", proto::MetricType::Histogram, histograms)
+            ..family("app_histogram_seconds", "Histogram", proto::MetricType::Histogram, histograms)
         },
         family(
             "app_gauge_histogram",

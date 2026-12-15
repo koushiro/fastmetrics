@@ -13,9 +13,11 @@ mod validate;
 use std::{
     borrow::Cow,
     collections::{
-        HashSet,
+        BTreeMap, HashSet,
         hash_map::{self, HashMap},
     },
+    ops::{Deref, DerefMut},
+    sync::Arc,
 };
 
 pub(crate) use self::validate::{is_legacy_label_name, is_legacy_metric_name};
@@ -74,25 +76,28 @@ impl<T> Metric for T where T: TypedMetric + MetricLabelSet + EncodeMetric + 'sta
 /// registry.register("uptime_seconds", "Application uptime", uptime_seconds.clone())?;
 ///
 /// // Create a subsystem for database metrics
-/// let db = registry.subsystem("database")?;
-/// assert_eq!(db.namespace(), Some("myapp_database"));
-/// assert_eq!(db.constant_labels(), [("env".into(), "prod".into())]);
+/// {
+///     let mut db = registry.subsystem("database")?;
+///     assert_eq!(db.namespace(), Some("myapp_database"));
+///     assert_eq!(db.constant_labels(), [("env".into(), "prod".into())]);
 ///
-/// // Register metrics into the database subsystem
-/// let db_connections = <Gauge>::default();
-/// db.register("connections", "Active database connections", db_connections.clone())?;
+///     // Register metrics into the database subsystem
+///     let db_connections = <Gauge>::default();
+///     db.register("connections", "Active database connections", db_connections.clone())?;
 ///
-/// // Create a nested subsystem with additional constant labels
-/// let mysql = db.subsystem_builder("mysql").with_const_labels([("engine", "innodb")]).build()?;
-/// assert_eq!(mysql.namespace(), Some("myapp_database_mysql"));
-/// assert_eq!(
-///     mysql.constant_labels(),
-///     [("env".into(), "prod".into()), ("engine".into(), "innodb".into())],
-/// );
+///     // Create a nested subsystem with additional constant labels
+///     let mut mysql =
+///         db.subsystem_builder("mysql").with_const_labels([("engine", "innodb")]).build()?;
+///     assert_eq!(mysql.namespace(), Some("myapp_database_mysql"));
+///     assert_eq!(
+///         mysql.constant_labels(),
+///         [("env".into(), "prod".into()), ("engine".into(), "innodb".into())],
+///     );
 ///
-/// // Register metrics into the mysql subsystem
-/// let mysql_queries = <Counter>::default();
-/// mysql.register("queries", "Total MySQL queries", mysql_queries.clone())?;
+///     // Register metrics into the mysql subsystem
+///     let mysql_queries = <Counter>::default();
+///     mysql.register("queries", "Total MySQL queries", mysql_queries.clone())?;
+/// }
 /// # Ok(())
 /// # }
 /// ```
@@ -100,9 +105,22 @@ impl<T> Metric for T where T: TypedMetric + MetricLabelSet + EncodeMetric + 'sta
 pub struct Registry {
     namespace: Option<Cow<'static, str>>,
     name_rule: NameRule,
-    const_labels: Vec<(Cow<'static, str>, Cow<'static, str>)>,
-    pub(crate) metrics: HashMap<Metadata, Box<dyn EncodeMetric + 'static>>,
-    pub(crate) subsystems: HashMap<Cow<'static, str>, Registry>,
+    const_labels: ConstLabels,
+
+    // mapping: [namespace_]name[_unit] => metric
+    pub(crate) metrics: BTreeMap<Cow<'static, str>, RegisteredMetric>,
+    // mapping: claimed name => [namespace_]name[_unit]
+    claimed_names: HashMap<Cow<'static, str>, Cow<'static, str>>,
+    // mapping: [namespace_]subsystem => subsystem constant labels
+    subsystems: HashMap<Cow<'static, str>, ConstLabels>,
+}
+
+type ConstLabels = Arc<[(Cow<'static, str>, Cow<'static, str>)]>;
+
+pub(crate) struct RegisteredMetric {
+    pub(crate) metadata: Metadata,
+    pub(crate) const_labels: ConstLabels,
+    pub(crate) metric: Box<dyn EncodeMetric + 'static>,
 }
 
 /// A builder for constructing [`Registry`] instances with custom configuration.
@@ -174,9 +192,10 @@ impl RegistryBuilder {
         Ok(Registry {
             namespace,
             name_rule: self.name_rule,
-            const_labels: self.const_labels,
-            metrics: HashMap::default(),
-            subsystems: HashMap::default(),
+            const_labels: self.const_labels.into(),
+            metrics: BTreeMap::new(),
+            claimed_names: HashMap::new(),
+            subsystems: HashMap::new(),
         })
     }
 }
@@ -311,12 +330,11 @@ impl Registry {
         unit: Option<impl Into<Unit>>,
         metric: M,
     ) -> Result<&mut Self> {
-        // Check the metric name
+        // 1. Validate metric metadata (name, help, and unit)
         let name: Cow<'static, str> = name.into();
         validate_metric_name_with_rule(&name, self.namespace().is_none(), self.name_rule)
             .map_err(|err| Error::invalid(err.to_string()).with_context("metric", &name))?;
 
-        // Check metric help text
         let help = help.into();
         validate_help_text(&help).map_err(|err| {
             Error::invalid(err.to_string())
@@ -324,11 +342,9 @@ impl Registry {
                 .with_context("help", &help)
         })?;
 
-        // Check the metric unit format
         let unit = unit.map(Into::into);
         let metric_type = <M as TypedMetric>::TYPE;
         if let Some(unit) = unit.as_ref() {
-            // Check if metric type requires empty unit
             match metric_type {
                 MetricType::StateSet | MetricType::Info | MetricType::Unknown => {
                     return Err(Error::invalid("metric must have an empty unit string")
@@ -348,6 +364,7 @@ impl Registry {
             }
         }
 
+        // 2. Validate constant and variable labels against reserved names and conflicts
         let reserved_label_reason = |name: &str| -> Option<String> {
             match metric_type {
                 MetricType::Histogram | MetricType::GaugeHistogram if name == BUCKET_LABEL => {
@@ -360,7 +377,6 @@ impl Registry {
             }
         };
 
-        // Prepare the constant metric labels
         let mut const_label_names = HashSet::new();
         for (name, _) in self.const_labels.iter() {
             if let Some(reason) = reserved_label_reason(name.as_ref()) {
@@ -369,7 +385,6 @@ impl Registry {
             const_label_names.insert(name.as_ref());
         }
 
-        // Check the variable metric labels
         let mut variable_label_names = HashSet::new();
         if let Some(names) = <M::LabelSet as LabelSetSchema>::names() {
             for name in names.iter().copied() {
@@ -393,16 +408,40 @@ impl Registry {
             }
         }
 
-        let metadata = Metadata::new(name.clone(), help.clone(), metric_type, unit);
-        match self.metrics.entry(metadata) {
-            hash_map::Entry::Vacant(entry) => {
-                entry.insert(Box::new(metric));
-                Ok(self)
-            },
-            hash_map::Entry::Occupied(_) => {
-                Err(Error::duplicated("metric already exists").with_context("metric", name))
-            },
+        // 3. Build canonical family name and check name / sample-suffix collisions
+        let family_name = build_family_name(self.namespace(), name.clone(), unit.as_ref());
+        if self.metrics.contains_key(&family_name) {
+            return Err(
+                Error::duplicated("metric already exists").with_context("metric", family_name)
+            );
         }
+
+        let claimed = collect_claimed_names(family_name.clone(), metric_type);
+        for claimed_name in &claimed {
+            if let Some(existing_metric) = self.claimed_names.get(claimed_name) {
+                return Err(Error::duplicated(
+                    "metric name collides with an existing metric or sample suffix",
+                )
+                .with_context("metric", family_name)
+                .with_context("existing_metric", existing_metric)
+                .with_context("colliding_name", claimed_name));
+            }
+        }
+
+        // 4. Commit claimed names and metric entry
+        let metadata = Metadata::new(name, help, metric_type, unit);
+        for claimed_name in claimed {
+            self.claimed_names.insert(claimed_name, family_name.clone());
+        }
+        self.metrics.insert(
+            family_name,
+            RegisteredMetric {
+                metadata,
+                const_labels: Arc::clone(&self.const_labels),
+                metric: Box::new(metric),
+            },
+        );
+        Ok(self)
     }
 }
 
@@ -432,22 +471,28 @@ impl Registry {
     /// assert_eq!(registry.namespace(), Some("myapp"));
     /// assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
     ///
-    /// let subsystem1 = registry.subsystem("subsystem1")?;
-    /// assert_eq!(subsystem1.namespace(), Some("myapp_subsystem1"));
-    /// assert_eq!(subsystem1.constant_labels(), [("env".into(), "prod".into())]);
+    /// {
+    ///     let subsystem1 = registry.subsystem("subsystem1")?;
+    ///     assert_eq!(subsystem1.namespace(), Some("myapp_subsystem1"));
+    ///     assert_eq!(subsystem1.constant_labels(), [("env".into(), "prod".into())]);
+    /// }
     ///
-    /// let subsystem2 = registry.subsystem("subsystem2")?;
-    /// assert_eq!(subsystem2.namespace(), Some("myapp_subsystem2"));
-    /// assert_eq!(subsystem2.constant_labels(), [("env".into(), "prod".into())]);
+    /// {
+    ///     let subsystem2 = registry.subsystem("subsystem2")?;
+    ///     assert_eq!(subsystem2.namespace(), Some("myapp_subsystem2"));
+    ///     assert_eq!(subsystem2.constant_labels(), [("env".into(), "prod".into())]);
+    /// }
     ///
-    /// let nested_subsystem =
-    ///     registry.subsystem("subsystem1")?.subsystem("subsystem2")?;
-    /// assert_eq!(nested_subsystem.namespace(), Some("myapp_subsystem1_subsystem2"));
-    /// assert_eq!(nested_subsystem.constant_labels(), [("env".into(), "prod".into())]);
+    /// {
+    ///     let mut subsystem1 = registry.subsystem("subsystem1")?;
+    ///     let nested_subsystem = subsystem1.subsystem("subsystem2")?;
+    ///     assert_eq!(nested_subsystem.namespace(), Some("myapp_subsystem1_subsystem2"));
+    ///     assert_eq!(nested_subsystem.constant_labels(), [("env".into(), "prod".into())]);
+    /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn subsystem(&mut self, name: impl Into<Cow<'static, str>>) -> Result<&mut Registry> {
+    pub fn subsystem(&mut self, name: impl Into<Cow<'static, str>>) -> Result<SubsystemGuard<'_>> {
         self.subsystem_builder(name).build()
     }
 
@@ -475,7 +520,7 @@ impl Registry {
     ///     .with_const_labels([("env", "prod")])
     ///     .build()?;
     ///
-    /// let db = registry.subsystem("database")?;
+    /// let mut db = registry.subsystem("database")?;
     ///
     /// let mysql = db
     ///     .subsystem_builder("mysql")
@@ -496,6 +541,53 @@ impl Registry {
     ) -> RegistrySubsystemBuilder<'_> {
         let name = name.into();
         RegistrySubsystemBuilder::new(self, name)
+    }
+}
+
+/// A scoped mutable handle to a [`Registry`] subsystem.
+///
+/// Returned by [`Registry::subsystem`] and [`RegistrySubsystemBuilder::build`].
+///
+/// Because [`Registry`] stores all metrics in a single flat table, entering a subsystem
+/// temporarily swaps the registry's active `namespace` and `const_labels` in place instead of
+/// allocating a nested child registry. While this guard is alive:
+///
+/// - It dereferences to [`Registry`] (`Deref` / `DerefMut`), so all registration methods and
+///   [`Register::register`] work directly against it.
+/// - It exclusively borrows the parent [`Registry`], preventing accidental registration under
+///   the parent scope until the guard is dropped.
+/// - Nested subsystems can be opened through this guard and unwind in LIFO order.
+///
+/// When the guard is dropped (including on early `?` error returns), its [`Drop`] implementation
+/// automatically restores the previous `namespace` and `const_labels` on the parent [`Registry`].
+/// To open a sibling subsystem or resume registering on the parent registry, end the guard's
+/// scope or explicitly `drop(guard)` first.
+pub struct SubsystemGuard<'a> {
+    registry: &'a mut Registry,
+    prev_namespace: Option<Cow<'static, str>>,
+    prev_const_labels: ConstLabels,
+}
+
+impl Deref for SubsystemGuard<'_> {
+    type Target = Registry;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.registry
+    }
+}
+
+impl DerefMut for SubsystemGuard<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.registry
+    }
+}
+
+impl Drop for SubsystemGuard<'_> {
+    fn drop(&mut self) {
+        self.registry.namespace = self.prev_namespace.take();
+        self.registry.const_labels = std::mem::take(&mut self.prev_const_labels);
     }
 }
 
@@ -555,35 +647,41 @@ impl<'a> RegistrySubsystemBuilder<'a> {
         self
     }
 
-    /// Builds and returns a mutable reference to the subsystem.
+    /// Builds and returns a scoped [`SubsystemGuard`] for the subsystem.
     ///
-    /// If a subsystem with the same name already exists, this will return a reference
-    /// to the existing subsystem. Otherwise, it creates a new subsystem with the
-    /// configured properties.
+    /// If a subsystem with the same namespace already exists, its previously configured constant
+    /// labels are reused (or validated for equality if new constant labels are specified).
     ///
     /// The resulting subsystem will have:
     /// - A namespace combining the parent's namespace with the subsystem name
     /// - Constant labels merged from parent and subsystem-specific labels
-    pub fn build(self) -> Result<&'a mut Registry> {
+    pub fn build(self) -> Result<SubsystemGuard<'a>> {
         let RegistrySubsystemBuilder { parent, name, const_labels } = self;
 
-        // Check if the subsystem name is valid
+        // 1. Validate the subsystem name segment
         if name.is_empty() {
             return Err(Error::invalid("subsystem name cannot be an empty string"));
         }
         validate_metric_name_with_rule(&name, parent.namespace.is_none(), parent.name_rule)
             .map_err(|err| Error::invalid(err.to_string()).with_context("subsystem", &name))?;
 
-        match parent.subsystems.entry(name.clone()) {
+        // 2. Resolve the full subsystem namespace prefix
+        let full_namespace = match &parent.namespace {
+            Some(namespace) => Cow::Owned(format!("{namespace}_{name}")),
+            None => name.clone(),
+        };
+
+        // 3. Reuse or record the subsystem's effective constant labels
+        let effective_const_labels = match parent.subsystems.entry(full_namespace.clone()) {
             hash_map::Entry::Occupied(entry) => match const_labels {
-                None => Ok(entry.into_mut()),
+                None => Arc::clone(entry.get()),
                 Some(subsystem_const_labels) => {
                     validate_const_labels_config(&subsystem_const_labels, parent.name_rule)?;
 
                     let merged = merge_const_labels(&parent.const_labels, subsystem_const_labels);
 
-                    let existing_const_labels = entry.get().constant_labels();
-                    if merged.as_slice() != existing_const_labels {
+                    let existing_const_labels = entry.get();
+                    if merged.as_slice() != existing_const_labels.as_ref() {
                         return Err(Error::invalid(
                             "subsystem already exists with different constant labels",
                         )
@@ -592,35 +690,86 @@ impl<'a> RegistrySubsystemBuilder<'a> {
                         .with_context("requested_const_labels", format!("{merged:?}")));
                     }
 
-                    Ok(entry.into_mut())
+                    Arc::clone(existing_const_labels)
                 },
             },
             hash_map::Entry::Vacant(entry) => {
-                // Handle namespace of subsystem
-                let namespace = match &parent.namespace {
-                    Some(namespace) => Cow::Owned(format!("{namespace}_{name}")),
-                    None => name,
-                };
-
-                // Handle constant labels of this subsystem
-                let const_labels = match const_labels {
+                let const_labels: ConstLabels = match const_labels {
                     Some(subsystem_const_labels) => {
                         validate_const_labels_config(&subsystem_const_labels, parent.name_rule)?;
-                        merge_const_labels(&parent.const_labels, subsystem_const_labels)
+                        merge_const_labels(&parent.const_labels, subsystem_const_labels).into()
                     },
-                    None => parent.const_labels.clone(),
+                    None => Arc::clone(&parent.const_labels),
                 };
 
-                let registry = Registry::builder()
-                    .with_namespace(namespace)
-                    .with_name_rule(parent.name_rule)
-                    .with_const_labels(const_labels)
-                    .build()?;
-
-                Ok(entry.insert(registry))
+                Arc::clone(entry.insert(const_labels))
             },
-        }
+        };
+
+        // 4. Swap active registry context in place; `SubsystemGuard::drop` restores previous values
+        let prev_namespace = parent.namespace.replace(full_namespace);
+        let prev_const_labels = std::mem::replace(&mut parent.const_labels, effective_const_labels);
+
+        Ok(SubsystemGuard { registry: parent, prev_namespace, prev_const_labels })
     }
+}
+
+fn build_family_name(
+    namespace: Option<&str>,
+    name: Cow<'static, str>,
+    unit: Option<&Unit>,
+) -> Cow<'static, str> {
+    match (namespace, unit) {
+        (Some(namespace), Some(unit)) => {
+            Cow::Owned(format!("{namespace}_{}_{}", name.as_ref(), unit.as_str()))
+        },
+        (Some(namespace), None) => Cow::Owned(format!("{namespace}_{}", name.as_ref())),
+        (None, Some(unit)) => Cow::Owned(format!("{}_{}", name.as_ref(), unit.as_str())),
+        (None, None) => name,
+    }
+}
+
+fn collect_claimed_names(
+    family_name: Cow<'static, str>,
+    metric_type: MetricType,
+) -> Vec<Cow<'static, str>> {
+    let mut claimed = Vec::with_capacity(5);
+    match metric_type {
+        MetricType::Unknown | MetricType::Gauge | MetricType::StateSet => {},
+        MetricType::Info => {
+            claimed.push(Cow::Owned(format!("{family_name}_info")));
+        },
+        MetricType::Counter => {
+            if let Some(base) = family_name.strip_suffix("_total")
+                && !base.is_empty()
+            {
+                claimed.push(Cow::Owned(format!("{base}_created")));
+            } else {
+                if !family_name.ends_with("_total") {
+                    claimed.push(Cow::Owned(format!("{family_name}_total")));
+                }
+                claimed.push(Cow::Owned(format!("{family_name}_created")));
+            }
+        },
+        MetricType::Histogram => {
+            claimed.push(Cow::Owned(format!("{family_name}_bucket")));
+            claimed.push(Cow::Owned(format!("{family_name}_count")));
+            claimed.push(Cow::Owned(format!("{family_name}_sum")));
+            claimed.push(Cow::Owned(format!("{family_name}_created")));
+        },
+        MetricType::GaugeHistogram => {
+            claimed.push(Cow::Owned(format!("{family_name}_bucket")));
+            claimed.push(Cow::Owned(format!("{family_name}_gcount")));
+            claimed.push(Cow::Owned(format!("{family_name}_gsum")));
+        },
+        MetricType::Summary => {
+            claimed.push(Cow::Owned(format!("{family_name}_count")));
+            claimed.push(Cow::Owned(format!("{family_name}_sum")));
+            claimed.push(Cow::Owned(format!("{family_name}_created")));
+        },
+    }
+    claimed.push(family_name);
+    claimed
 }
 
 fn merge_const_labels(
@@ -673,17 +822,28 @@ mod tests {
         assert_eq!(registry.namespace(), Some("myapp"));
         assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
 
-        let subsystem1 = registry.subsystem("subsystem1")?;
-        assert_eq!(subsystem1.namespace(), Some("myapp_subsystem1"));
-        assert_eq!(subsystem1.constant_labels(), [("env".into(), "prod".into())]);
+        {
+            let subsystem1 = registry.subsystem("subsystem1")?;
+            assert_eq!(subsystem1.namespace(), Some("myapp_subsystem1"));
+            assert_eq!(subsystem1.constant_labels(), [("env".into(), "prod".into())]);
+        }
+        assert_eq!(registry.namespace(), Some("myapp"));
+        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
 
-        let subsystem2 = registry.subsystem("subsystem2")?;
-        assert_eq!(subsystem2.namespace(), Some("myapp_subsystem2"));
-        assert_eq!(subsystem2.constant_labels(), [("env".into(), "prod".into())]);
+        {
+            let subsystem2 = registry.subsystem("subsystem2")?;
+            assert_eq!(subsystem2.namespace(), Some("myapp_subsystem2"));
+            assert_eq!(subsystem2.constant_labels(), [("env".into(), "prod".into())]);
+        }
 
-        let nested_subsystem = registry.subsystem("subsystem1").unwrap().subsystem("subsystem2")?;
-        assert_eq!(nested_subsystem.namespace(), Some("myapp_subsystem1_subsystem2"));
-        assert_eq!(nested_subsystem.constant_labels(), [("env".into(), "prod".into())]);
+        {
+            let mut subsystem1 = registry.subsystem("subsystem1")?;
+            let nested_subsystem = subsystem1.subsystem("subsystem2")?;
+            assert_eq!(nested_subsystem.namespace(), Some("myapp_subsystem1_subsystem2"));
+            assert_eq!(nested_subsystem.constant_labels(), [("env".into(), "prod".into())]);
+        }
+        assert_eq!(registry.namespace(), Some("myapp"));
+        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
 
         Ok(())
     }
@@ -783,25 +943,35 @@ mod tests {
             .build()?;
 
         // Existing subsystem with invalid constant labels should error
-        let result_invalid = registry
-            .subsystem_builder("cache")
-            .with_const_labels([("1invalid", "value")])
-            .build();
-        assert!(result_invalid.is_err());
+        assert!(
+            registry
+                .subsystem_builder("cache")
+                .with_const_labels([("1invalid", "value")])
+                .build()
+                .is_err()
+        );
 
         // Existing subsystem with different constant labels should error
-        let result_mismatch = registry
-            .subsystem_builder("cache")
-            .with_const_labels([("role", "secondary")])
-            .build();
-        assert!(result_mismatch.is_err());
+        assert!(
+            registry
+                .subsystem_builder("cache")
+                .with_const_labels([("role", "secondary")])
+                .build()
+                .is_err()
+        );
 
         // Same subsystem with identical constant labels should be reused
-        let result_same = registry
-            .subsystem_builder("cache")
-            .with_const_labels([("role", "primary")])
-            .build();
-        assert!(result_same.is_ok());
+        assert!(
+            registry
+                .subsystem_builder("cache")
+                .with_const_labels([("role", "primary")])
+                .build()
+                .is_ok()
+        );
+
+        // Re-entering existing subsystem via `subsystem()` preserves stored constant labels
+        let reopened = registry.subsystem("cache")?;
+        assert_eq!(reopened.constant_labels(), [("role".into(), "primary".into())]);
 
         Ok(())
     }
@@ -810,7 +980,7 @@ mod tests {
     fn test_subsystem_accepts_numeric_segment() -> Result<()> {
         let mut registry = Registry::builder().with_namespace("myapp").build()?;
 
-        let subsystem = registry.subsystem("123cache")?;
+        let mut subsystem = registry.subsystem("123cache")?;
         assert_eq!(subsystem.namespace(), Some("myapp_123cache"));
 
         assert!(subsystem.register("hits_total", "Total hits", DummyCounter).is_ok());
@@ -823,21 +993,42 @@ mod tests {
         assert!(registry.subsystem("123cache").is_err());
     }
 
-    pub(crate) struct DummyCounter;
+    struct DummyMetric<const KIND: u8>;
 
-    impl TypedMetric for DummyCounter {
-        const TYPE: MetricType = MetricType::Counter;
+    impl<const KIND: u8> TypedMetric for DummyMetric<KIND> {
+        const TYPE: MetricType = match KIND {
+            0 => MetricType::Unknown,
+            1 => MetricType::Gauge,
+            2 => MetricType::Counter,
+            3 => MetricType::StateSet,
+            4 => MetricType::Info,
+            5 => MetricType::Histogram,
+            6 => MetricType::GaugeHistogram,
+            7 => MetricType::Summary,
+            _ => MetricType::Unknown,
+        };
     }
 
-    impl MetricLabelSet for DummyCounter {
+    impl<const KIND: u8> MetricLabelSet for DummyMetric<KIND> {
         type LabelSet = ();
     }
 
-    impl EncodeMetric for DummyCounter {
+    impl<const KIND: u8> EncodeMetric for DummyMetric<KIND> {
         fn encode(&self, _encoder: &mut dyn MetricEncoder) -> Result<()> {
             Ok(())
         }
     }
+
+    #[allow(non_upper_case_globals)]
+    const DummyGauge: DummyMetric<1> = DummyMetric;
+    #[allow(non_upper_case_globals)]
+    const DummyCounter: DummyMetric<2> = DummyMetric;
+    #[allow(non_upper_case_globals)]
+    const DummyInfo: DummyMetric<4> = DummyMetric;
+    #[allow(non_upper_case_globals)]
+    const DummyHistogram: DummyMetric<5> = DummyMetric;
+    #[allow(non_upper_case_globals)]
+    const DummyGaugeHistogram: DummyMetric<6> = DummyMetric;
 
     #[test]
     fn test_register_same_metric() -> Result<()> {
@@ -848,11 +1039,154 @@ mod tests {
 
         // Try to register another counter with the same name and type - this will fail
         let result = registry.register("my_dummy_counter", "Another dummy counter", DummyCounter);
-        assert!(result.is_err());
-        if let Err(err) = result {
-            assert_eq!(err.kind(), ErrorKind::Duplicated);
-            assert_eq!(err.message(), "metric already exists");
+        let err = result.err().expect("expected duplicated error");
+        assert_eq!(err.kind(), ErrorKind::Duplicated);
+        assert_eq!(err.message(), "metric already exists");
+
+        // Same name with a different metric type must also fail
+        let result = registry.register("my_dummy_counter", "Gauge collision", DummyGauge);
+        let err = result.err().expect("expected duplicated error");
+        assert_eq!(err.kind(), ErrorKind::Duplicated);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_register_unit_suffix_collision() -> Result<()> {
+        let mut registry = Registry::default();
+
+        registry.register_with_unit("duration", "Duration", Unit::Seconds, DummyHistogram)?;
+        let err = registry
+            .register("duration_seconds", "Conflicting gauge", DummyGauge)
+            .err()
+            .expect("expected unit suffix collision");
+        assert_eq!(err.kind(), ErrorKind::Duplicated);
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_register_sample_suffix_collisions() -> Result<()> {
+        // Counter `req` claims `req`, `req_total`, `req_created`
+        let mut registry = Registry::default();
+        registry.register("req", "Requests", DummyCounter)?;
+        assert_eq!(
+            registry.register("req_total", "Dup total", DummyCounter).err().unwrap().kind(),
+            ErrorKind::Duplicated
+        );
+        assert_eq!(
+            registry.register("req_total", "Gauge total", DummyGauge).err().unwrap().kind(),
+            ErrorKind::Duplicated
+        );
+        assert_eq!(
+            registry
+                .register("req_created", "Gauge created", DummyGauge)
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::Duplicated
+        );
+
+        // Reverse order: Counter `jobs_total` claims `jobs_total` and `jobs_created`,
+        // so Counter `jobs` collides, while Gauge `jobs` is distinct.
+        let mut registry = Registry::default();
+        registry.register("jobs_total", "Jobs", DummyCounter)?;
+        assert_eq!(
+            registry.register("jobs", "Dup counter", DummyCounter).err().unwrap().kind(),
+            ErrorKind::Duplicated
+        );
+        assert_eq!(
+            registry
+                .register("jobs_created", "Dup created", DummyGauge)
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::Duplicated
+        );
+        registry.register("jobs", "Active jobs gauge", DummyGauge)?;
+
+        // Histogram `lat` claims `_bucket`, `_count`, `_sum`, `_created`
+        let mut registry = Registry::default();
+        registry.register("lat", "Latency", DummyHistogram)?;
+        for suffix in ["lat_bucket", "lat_count", "lat_sum", "lat_created"] {
+            assert_eq!(
+                registry.register(suffix, "Collision", DummyGauge).err().unwrap().kind(),
+                ErrorKind::Duplicated,
+                "expected collision for {suffix}"
+            );
         }
+
+        // Info `build` claims `build_info`
+        let mut registry = Registry::default();
+        registry.register("build", "Build info", DummyInfo)?;
+        assert_eq!(
+            registry.register("build_info", "Collision", DummyGauge).err().unwrap().kind(),
+            ErrorKind::Duplicated
+        );
+
+        // GaugeHistogram `gh` claims `_bucket`, `_gcount`, `_gsum`
+        let mut registry = Registry::default();
+        registry.register("gh", "Gauge histogram", DummyGaugeHistogram)?;
+        for suffix in ["gh_bucket", "gh_gcount", "gh_gsum"] {
+            assert_eq!(
+                registry.register(suffix, "Collision", DummyGauge).err().unwrap().kind(),
+                ErrorKind::Duplicated,
+                "expected collision for {suffix}"
+            );
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_register_cross_subsystem_collisions() -> Result<()> {
+        let mut registry = Registry::default();
+
+        // Root `db_conn` vs subsystem `db` + metric `conn`
+        registry.register("db_conn", "Root metric", DummyGauge)?;
+        {
+            let mut db = registry.subsystem("db")?;
+            assert_eq!(
+                db.register("conn", "Subsystem collision", DummyGauge).err().unwrap().kind(),
+                ErrorKind::Duplicated
+            );
+        }
+
+        // Nested `a` -> `b` + `c` vs `a_b` + `c`
+        {
+            let mut a = registry.subsystem("a")?;
+            let mut b = a.subsystem("b")?;
+            b.register("c", "Nested metric", DummyCounter)?;
+        }
+        {
+            let mut ab = registry.subsystem("a_b")?;
+            assert_eq!(
+                ab.register("c", "Flat collision", DummyGauge).err().unwrap().kind(),
+                ErrorKind::Duplicated
+            );
+            // Cross-subsystem sample suffix collision (`a_b_c_total`)
+            assert_eq!(
+                ab.register("c_total", "Suffix collision", DummyGauge).err().unwrap().kind(),
+                ErrorKind::Duplicated
+            );
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_metrics_stored_in_global_alphabetical_order() -> Result<()> {
+        let mut registry = Registry::default();
+        registry.register("z_root", "Z", DummyGauge)?;
+        {
+            let mut sub = registry.subsystem("m_sub")?;
+            sub.register("b_metric", "B", DummyGauge)?;
+            sub.register("a_metric", "A", DummyGauge)?;
+        }
+        registry.register("a_root", "A", DummyGauge)?;
+
+        let names: Vec<&str> = registry.metrics.keys().map(Cow::as_ref).collect();
+        assert_eq!(names, vec!["a_root", "m_sub_a_metric", "m_sub_b_metric", "z_root"]);
 
         Ok(())
     }

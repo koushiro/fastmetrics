@@ -58,7 +58,7 @@ fn prometheus_profile_maps_unknown_to_untyped() {
 #[test]
 fn openmetrics_counter_does_not_double_total_suffix() {
     let mut registry = Registry::default();
-    let counter = <Counter>::default();
+    let counter = <Counter>::with_created(Duration::from_secs(1700000000));
     registry.register("request_total", "Total requests", counter.clone()).unwrap();
     counter.inc();
 
@@ -78,21 +78,29 @@ fn openmetrics_counter_does_not_double_total_suffix() {
         !output.contains("request_total_total"),
         "counter sample should not duplicate _total suffix: {output}"
     );
+    assert!(
+        output.contains("request_created 1700000000"),
+        "counter created sample should strip _total suffix: {output}"
+    );
+    assert!(
+        !output.contains("request_total_created"),
+        "counter created sample should not keep _total suffix: {output}"
+    );
 }
 
 #[test]
 fn openmetrics_counter_suffix_normalization_rejects_collisions() {
-    let mut registry = Registry::default();
+    let mut registry = Registry::builder().with_name_rule(NameRule::Utf8).build().unwrap();
     let request = <Counter>::default();
     let request_total = <Counter>::default();
-    registry.register("request", "Total requests", request).unwrap();
-    registry.register("request_total", "Total requests", request_total).unwrap();
+    registry.register("request-a", "Total requests", request).unwrap();
+    registry.register("request/a_total", "Total requests", request_total).unwrap();
 
     let mut output = String::new();
     let err = encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: Default::default() },
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
     )
     .unwrap_err();
 

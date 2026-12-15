@@ -30,10 +30,10 @@ impl Register for Metrics {
     fn register(&self, registry: &mut Registry) -> Result<()> {
         registry.register("my_counter", "My counter help", self.counter.clone())?;
 
-        let subsystem = registry.subsystem("outer")?;
+        let mut subsystem = registry.subsystem("outer")?;
         subsystem.register("my_gauge", "My gauge help", self.gauge.clone())?;
 
-        let subsystem = subsystem.subsystem("inner")?;
+        let mut subsystem = subsystem.subsystem("inner")?;
         subsystem.register("my_histogram", "My histogram help", self.histogram.clone())?;
 
         Ok(())

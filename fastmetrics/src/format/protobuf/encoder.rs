@@ -7,8 +7,8 @@ use crate::{
         Exemplar as MetricExemplar, GaugeValue, UnknownValue,
     },
     error::{Error, Result},
-    raw::{Metadata, MetricType, bucket::Bucket, quantile::Quantile},
-    registry::Registry,
+    raw::{MetricType, bucket::Bucket, quantile::Quantile},
+    registry::{RegisteredMetric, Registry},
 };
 
 #[derive(Default)]
@@ -36,37 +36,30 @@ pub(super) fn encode(buffer: &mut impl prost::bytes::BufMut, registry: &Registry
 
 impl Encoder {
     fn encode_registry(&mut self, registry: &Registry) -> Result<()> {
-        for (metadata, metric) in &registry.metrics {
-            self.encode_family(metadata, metric, registry)?;
-        }
-        for subsystem in registry.subsystems.values() {
-            self.encode_registry(subsystem)?;
+        for (family_name, entry) in &registry.metrics {
+            self.encode_family(family_name.as_ref(), entry)?;
         }
         Ok(())
     }
 
-    fn encode_family(
-        &mut self,
-        metadata: &Metadata,
-        metric: &dyn EncodeMetric,
-        registry: &Registry,
-    ) -> Result<()> {
+    fn encode_family(&mut self, family_name: &str, entry: &RegisteredMetric) -> Result<()> {
+        let metric = entry.metric.as_ref();
         if metric.is_empty() {
             return Ok(());
         }
 
-        self.name.clear();
-        if let Some(namespace) = registry.namespace() {
-            self.name.push_str(namespace);
-            self.name.push('_');
-        }
-        self.name.push_str(metadata.name());
-        if metadata.metric_type() == MetricType::Info {
+        let metadata = &entry.metadata;
+        let name = if metadata.metric_type() == MetricType::Info {
+            self.name.clear();
+            self.name.push_str(family_name);
             self.name.push_str("_info");
-        }
+            self.name.as_str()
+        } else {
+            family_name
+        };
 
         self.family.clear();
-        wire::string(&mut self.family, 1, &self.name);
+        wire::string(&mut self.family, 1, name);
         wire::string(&mut self.family, 2, metadata.help());
         wire::enumeration(
             &mut self.family,
@@ -78,11 +71,11 @@ impl Encoder {
         }
 
         self.scratch.labels.bytes.clear();
-        registry.constant_labels().encode(&mut self.scratch.labels)?;
+        entry.const_labels.as_ref().encode(&mut self.scratch.labels)?;
         metric.encode(&mut MetricEncoder {
             family: &mut self.family,
             scratch: &mut self.scratch,
-            state_label_name: &self.name,
+            state_label_name: name,
         })?;
 
         wire::delimited(&mut self.output, &self.family);
