@@ -22,8 +22,8 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 ///
 /// This type implements [`fastmetrics::registry::Register`].
 ///
-/// To get the standard Prometheus-style metric names (`process_*`), register into
-/// `registry.subsystem("process")?`.
+/// To get the standard Prometheus-style metric names (`process_*`), register inside
+/// `registry.with_subsystem("process", |r| metrics.register(r))?`.
 #[derive(Clone)]
 pub struct ProcessMetrics {
     pid: ConstGauge<i64>,

@@ -182,7 +182,7 @@ fn expected_fixture() -> Vec<proto::MetricFamily> {
         family("app_info_info", "Info", proto::MetricType::Gauge, info),
         proto::MetricFamily {
             unit: Some("seconds".into()),
-            ..family("app_histogram", "Histogram", proto::MetricType::Histogram, histograms)
+            ..family("app_histogram_seconds", "Histogram", proto::MetricType::Histogram, histograms)
         },
         family(
             "app_gauge_histogram",
@@ -311,9 +311,10 @@ fn fixture_registry() -> Registry {
         .unwrap();
     registry.register("gauge_histogram", "Gauge histogram", Fixture::<6>).unwrap();
     registry
-        .subsystem("sub")
-        .unwrap()
-        .register("summary", "Summary", Fixture::<7>)
+        .with_subsystem("sub", |sub| {
+            sub.register("summary", "Summary", Fixture::<7>)?;
+            Ok(())
+        })
         .unwrap();
     registry
         .register("empty", "Empty family", Family::<(), Counter>::default())

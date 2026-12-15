@@ -47,8 +47,9 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                     Some(subsystem_name) => {
                         let subsystem_expr = subsystem_name.to_token_stream();
                         quote! {
-                            let subsystem = registry.subsystem(#subsystem_expr)?;
-                            self.#field_ident.register(subsystem)?;
+                            registry.with_subsystem(#subsystem_expr, |subsystem| {
+                                self.#field_ident.register(subsystem)
+                            })?;
                         }
                     },
                     None => {

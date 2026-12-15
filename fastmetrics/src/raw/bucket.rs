@@ -142,8 +142,8 @@ pub fn exponential_buckets(start: f64, factor: f64, count: usize) -> impl Iterat
 /// # Arguments
 ///
 /// * `min` - The lower bound of the first bucket (must be finite and positive)
-/// * `max` - The upper bound of the last bucket (must be finite; `>= min`, and `> min` when
-///   `count > 1`)
+/// * `max` - The upper bound of the last bucket (must be finite; `>= min`, and `> min` when `count
+///   > 1`)
 /// * `count` - The number of buckets to generate (must be at least 1)
 ///
 /// # Panics

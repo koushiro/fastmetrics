@@ -30,11 +30,13 @@ impl Register for Metrics {
     fn register(&self, registry: &mut Registry) -> Result<()> {
         registry.register("my_counter", "My counter help", self.counter.clone())?;
 
-        let subsystem = registry.subsystem("outer")?;
-        subsystem.register("my_gauge", "My gauge help", self.gauge.clone())?;
-
-        let subsystem = subsystem.subsystem("inner")?;
-        subsystem.register("my_histogram", "My histogram help", self.histogram.clone())?;
+        registry.with_subsystem("outer", |outer| {
+            outer.register("my_gauge", "My gauge help", self.gauge.clone())?;
+            outer.with_subsystem("inner", |inner| {
+                inner.register("my_histogram", "My histogram help", self.histogram.clone())?;
+                Ok(())
+            })
+        })?;
 
         Ok(())
     }
@@ -49,10 +51,14 @@ fn main() -> Result<()> {
     let histogram = Histogram::new(exponential_buckets(1.0, 2.0, 10));
 
     registry.register("my_counter", "My counter help", counter.clone())?;
-    registry
-        .subsystem("app")?
-        .register("my_gauge", "My gauge help", gauge.clone())?
-        .register("my_histogram", "My histogram help", histogram.clone())?;
+    registry.with_subsystem("app", |app| {
+        app.register("my_gauge", "My gauge help", gauge.clone())?.register(
+            "my_histogram",
+            "My histogram help",
+            histogram.clone(),
+        )?;
+        Ok(())
+    })?;
 
     // 2. Using a custom struct that implements `Register` trait
     // let metrics = Metrics::default();
