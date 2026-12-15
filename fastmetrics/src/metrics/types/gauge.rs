@@ -16,14 +16,16 @@ use std::{
 };
 
 use crate::{
-    encoder::{EncodeGaugeValue, EncodeMetric, MetricEncoder},
+    encoder::{self, EncodeMetric, MetricEncoder},
     error::Result,
     metrics::internal::lazy::{LazySource, PlainLazySource},
     raw::{Atomic, AtomicF32, AtomicF64, MetricLabelSet, MetricType, Number, TypedMetric},
 };
 
 /// A marker trait for **gauge** metric value.
-pub trait GaugeValue<Rhs = Self>: Number + AddAssign<Rhs> + SubAssign<Rhs> {
+pub trait GaugeValue<Rhs = Self>:
+    Number + AddAssign<Rhs> + SubAssign<Rhs> + Into<encoder::GaugeValue>
+{
     /// The atomic type corresponding to this gauge value.
     type Atomic: Atomic<Value = Self>;
 }
@@ -237,9 +239,9 @@ impl<N: GaugeValue> MetricLabelSet for Gauge<N> {
     type LabelSet = ();
 }
 
-impl<N: EncodeGaugeValue + GaugeValue> EncodeMetric for Gauge<N> {
+impl<N: GaugeValue> EncodeMetric for Gauge<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-        encoder.encode_gauge(&self.get())
+        encoder.encode_gauge(self.get().into(), None)
     }
 }
 
@@ -280,9 +282,9 @@ impl<N> MetricLabelSet for ConstGauge<N> {
     type LabelSet = ();
 }
 
-impl<N: EncodeGaugeValue + GaugeValue> EncodeMetric for ConstGauge<N> {
+impl<N: GaugeValue> EncodeMetric for ConstGauge<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-        encoder.encode_gauge(&self.get())
+        encoder.encode_gauge(self.get().into(), None)
     }
 }
 
@@ -351,10 +353,10 @@ impl<N> MetricLabelSet for LazyGauge<N> {
     type LabelSet = ();
 }
 
-impl<N: EncodeGaugeValue + GaugeValue + 'static> EncodeMetric for LazyGauge<N> {
+impl<N: GaugeValue + 'static> EncodeMetric for LazyGauge<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
         let value = self.fetch();
-        encoder.encode_gauge(&value)
+        encoder.encode_gauge(value.into(), None)
     }
 }
 

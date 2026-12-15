@@ -12,10 +12,16 @@ pub(super) struct ProfileConfig {
     pub(super) name_policy: NamePolicy,
 }
 
+/// Timestamp encoding format for text exposition profiles.
 #[derive(Clone, Copy)]
 pub(super) enum TimestampFormat {
-    SecondsMillis,
-    MillisecondsInteger,
+    /// OpenMetrics text format (0.0.1 / 1.0.0): Unix epoch seconds as a `realnumber`,
+    /// with an optional fractional part up to nanosecond precision (e.g. `1700000000`,
+    /// `1700000000.005`, `1700000000.123456789`).
+    Seconds,
+    /// Prometheus text format (0.0.4 / 1.0.0): Unix epoch milliseconds as a signed
+    /// 64-bit integer (`int64`, e.g. `1700000000123`), saturated at `i64::MAX`.
+    Milliseconds,
 }
 
 #[derive(Clone, Copy)]
@@ -40,7 +46,7 @@ impl From<TextProfile> for ProfileConfig {
                 emit_created_series: false,
                 emit_exemplars: false,
                 prometheus_type_compat: true,
-                timestamp_format: TimestampFormat::MillisecondsInteger,
+                timestamp_format: TimestampFormat::Milliseconds,
                 name_policy: NamePolicy::Legacy,
             },
             TextProfile::PrometheusV1_0_0 { escaping_scheme } => Self {
@@ -50,7 +56,7 @@ impl From<TextProfile> for ProfileConfig {
                 emit_created_series: false,
                 emit_exemplars: false,
                 prometheus_type_compat: true,
-                timestamp_format: TimestampFormat::MillisecondsInteger,
+                timestamp_format: TimestampFormat::Milliseconds,
                 name_policy: NamePolicy::V1Escaping(escaping_scheme),
             },
             TextProfile::OpenMetricsV0_0_1 => Self {
@@ -60,7 +66,7 @@ impl From<TextProfile> for ProfileConfig {
                 emit_created_series: true,
                 emit_exemplars: true,
                 prometheus_type_compat: false,
-                timestamp_format: TimestampFormat::SecondsMillis,
+                timestamp_format: TimestampFormat::Seconds,
                 name_policy: NamePolicy::Legacy,
             },
             TextProfile::OpenMetricsV1_0_0 { escaping_scheme } => Self {
@@ -70,7 +76,7 @@ impl From<TextProfile> for ProfileConfig {
                 emit_created_series: true,
                 emit_exemplars: true,
                 prometheus_type_compat: false,
-                timestamp_format: TimestampFormat::SecondsMillis,
+                timestamp_format: TimestampFormat::Seconds,
                 name_policy: NamePolicy::V1Escaping(escaping_scheme),
             },
         }

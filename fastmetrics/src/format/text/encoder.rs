@@ -6,8 +6,8 @@ use super::{
 };
 use crate::{
     encoder::{
-        self, EncodeCounterValue, EncodeExemplar, EncodeGaugeValue, EncodeLabelSet,
-        EncodeLabelValue, EncodeMetric, EncodeUnknownValue, MetricFamilyEncoder as _,
+        self, CounterValue, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar, GaugeValue,
+        UnknownValue,
     },
     error::{Error, Result},
     raw::{
@@ -312,7 +312,7 @@ fn metric_type_name(metric_type: MetricType, prometheus_type_compat: bool) -> Re
     }
 }
 
-impl<W> encoder::MetricFamilyEncoder for MetricFamilyEncoder<'_, W>
+impl<W> MetricFamilyEncoder<'_, W>
 where
     W: fmt::Write,
 {
@@ -337,7 +337,6 @@ where
             metric_name,
             canonical_metric_name,
             metric_type: metadata.metric_type(),
-            timestamp: metric.timestamp(),
             const_labels: self.const_labels,
             family_labels: None,
             config: self.config,
@@ -356,7 +355,6 @@ struct MetricEncoder<'a, W> {
     // Canonical [namespace_]name[_unit] before profile escaping.
     canonical_metric_name: Cow<'a, str>,
     metric_type: MetricType,
-    timestamp: Option<Duration>,
 
     const_labels: &'a [(Cow<'static, str>, Cow<'static, str>)],
     family_labels: Option<&'a dyn EncodeLabelSet>,
@@ -515,11 +513,16 @@ where
     fn encode_buckets(
         &mut self,
         buckets: &[Bucket],
-        exemplars: Option<&[Option<&dyn EncodeExemplar>]>,
+        exemplars: Option<&[Option<Exemplar<'_>>]>,
+        timestamp: Option<Duration>,
     ) -> Result<()> {
-        let exemplars = exemplars.inspect(|exemplars| {
-            assert_eq!(buckets.len(), exemplars.len(), "buckets and exemplars count mismatch");
-        });
+        if let Some(exemplars) = exemplars
+            && buckets.len() != exemplars.len()
+        {
+            return Err(Error::invalid("buckets and exemplars count mismatch")
+                .with_context("buckets", buckets.len())
+                .with_context("exemplars", exemplars.len()));
+        }
 
         // pre-encode common labels once
         let common_labels = self.encode_common_labels_to_string()?;
@@ -551,71 +554,80 @@ where
 
             cumulative_count += bucket_count;
             self.writer.write_str(itoa::Buffer::new().format(cumulative_count))?;
-            self.encode_timestamp()?;
+            self.encode_timestamp(timestamp)?;
             if self.config.emit_exemplars
                 && let Some(exemplars) = exemplars
                 && let Some(exemplar) = exemplars[idx]
             {
-                exemplar.encode(&mut ExemplarEncoder {
-                    writer: self.writer,
-                    timestamp_format: self.config.timestamp_format,
-                    name_policy: self.config.name_policy,
-                    check_label_name_collisions: self.check_exemplar_label_name_collisions,
-                })?;
+                self.encode_exemplar(exemplar)?;
             }
             self.encode_newline()?;
         }
         Ok(())
     }
 
-    fn encode_count(&mut self, count: u64) -> Result<()> {
+    fn encode_exemplar(&mut self, exemplar: Exemplar<'_>) -> Result<()> {
+        // # { labels } value [timestamp]
+        self.writer.write_str(" # {")?;
+
+        let mut collision_seen = self.check_exemplar_label_name_collisions.then(HashMap::new);
+        let mut encoder =
+            LabelSetEncoder::new(self.writer, self.config.name_policy, collision_seen.as_mut());
+        exemplar.labels().encode(&mut encoder)?;
+
+        self.writer.write_str("} ")?;
+        self.writer.write_str(zmij::Buffer::new().format(exemplar.value()))?;
+        self.encode_timestamp(exemplar.timestamp())
+    }
+
+    fn encode_count(&mut self, count: u64, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.writer.write_str("_count")?;
         self.encode_label_set(None)?;
         self.writer.write_str(itoa::Buffer::new().format(count))?;
-        self.encode_timestamp()?;
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
-    fn encode_sum(&mut self, sum: f64) -> Result<()> {
+    fn encode_sum(&mut self, sum: f64, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.writer.write_str("_sum")?;
         self.encode_label_set(None)?;
         self.writer.write_str(zmij::Buffer::new().format(sum))?;
-        self.encode_timestamp()?;
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
-    fn encode_gcount(&mut self, gcount: u64) -> Result<()> {
+    fn encode_gcount(&mut self, gcount: u64, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.writer.write_str("_gcount")?;
         self.encode_label_set(None)?;
         self.writer.write_str(itoa::Buffer::new().format(gcount))?;
-        self.encode_timestamp()?;
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
-    fn encode_gsum(&mut self, gsum: f64) -> Result<()> {
+    fn encode_gsum(&mut self, gsum: f64, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.writer.write_str("_gsum")?;
         self.encode_label_set(None)?;
         self.writer.write_str(zmij::Buffer::new().format(gsum))?;
-        self.encode_timestamp()?;
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
-    fn encode_created(&mut self, created: Duration) -> Result<()> {
+    fn encode_created(&mut self, created: Duration, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.writer.write_str("_created")?;
         self.encode_label_set(None)?;
         write_timestamp(&mut self.writer, created, self.config.timestamp_format)?;
-        self.encode_timestamp()?;
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
     #[inline]
-    fn encode_timestamp(&mut self) -> Result<()> {
-        if let Some(timestamp) = self.timestamp {
+    fn encode_timestamp(&mut self, timestamp: Option<Duration>) -> Result<()> {
+        if let Some(timestamp) = timestamp {
             self.writer.write_str(" ")?;
             write_timestamp(self.writer, timestamp, self.config.timestamp_format)?;
         }
@@ -635,15 +647,21 @@ fn write_timestamp(
     format: TimestampFormat,
 ) -> Result<()> {
     match format {
-        TimestampFormat::SecondsMillis => {
-            writer.write_fmt(format_args!(
-                "{}.{:03}",
-                duration.as_secs(),
-                duration.subsec_millis()
-            ))?;
+        TimestampFormat::Seconds => {
+            writer.write_str(itoa::Buffer::new().format(duration.as_secs()))?;
+            let nanos = duration.subsec_nanos();
+            if nanos != 0 {
+                let mut frac = itoa::Buffer::new();
+                let digits = frac.format(nanos);
+                writer.write_str(".")?;
+                writer.write_str(&"000000000"[digits.len()..])?;
+                writer.write_str(digits.trim_end_matches('0'))?;
+            }
         },
-        TimestampFormat::MillisecondsInteger => {
-            writer.write_fmt(format_args!("{}", duration.as_millis()))?;
+        TimestampFormat::Milliseconds => {
+            let millis = duration.as_millis();
+            let millis = if millis > i64::MAX as u128 { i64::MAX } else { millis as i64 };
+            writer.write_str(itoa::Buffer::new().format(millis))?;
         },
     }
     Ok(())
@@ -653,27 +671,37 @@ impl<W> encoder::MetricEncoder for MetricEncoder<'_, W>
 where
     W: fmt::Write,
 {
-    fn encode_unknown(&mut self, value: &dyn EncodeUnknownValue) -> Result<()> {
+    fn encode_unknown(&mut self, value: UnknownValue, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.encode_label_set(None)?;
-        value.encode(&mut UnknownValueEncoder { writer: self.writer })?;
-        self.encode_timestamp()?;
+        match value {
+            UnknownValue::I64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
+            UnknownValue::U64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
+            UnknownValue::F32(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+            UnknownValue::F64(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+        }
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
-    fn encode_gauge(&mut self, value: &dyn EncodeGaugeValue) -> Result<()> {
+    fn encode_gauge(&mut self, value: GaugeValue, timestamp: Option<Duration>) -> Result<()> {
         self.encode_metric_name()?;
         self.encode_label_set(None)?;
-        value.encode(&mut GaugeValueEncoder { writer: self.writer })?;
-        self.encode_timestamp()?;
+        match value {
+            GaugeValue::I64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
+            GaugeValue::F32(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+            GaugeValue::F64(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+        }
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
     fn encode_counter(
         &mut self,
-        total: &dyn EncodeCounterValue,
-        exemplar: Option<&dyn EncodeExemplar>,
+        total: CounterValue,
+        exemplar: Option<Exemplar<'_>>,
         created: Option<Duration>,
+        timestamp: Option<Duration>,
     ) -> Result<()> {
         self.encode_metric_name()?;
         if self.config.append_counter_total_suffix
@@ -682,30 +710,33 @@ where
             self.writer.write_str("_total")?;
         }
         self.encode_label_set(None)?;
-        total.encode(&mut CounterValueEncoder { writer: self.writer })?;
-        self.encode_timestamp()?;
+        match total {
+            CounterValue::U64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
+            CounterValue::F32(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+            CounterValue::F64(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+        }
+        self.encode_timestamp(timestamp)?;
         if self.config.emit_exemplars
             && let Some(exemplar) = exemplar
         {
-            exemplar.encode(&mut ExemplarEncoder {
-                writer: self.writer,
-                timestamp_format: self.config.timestamp_format,
-                name_policy: self.config.name_policy,
-                check_label_name_collisions: self.check_exemplar_label_name_collisions,
-            })?;
+            self.encode_exemplar(exemplar)?;
         }
         self.encode_newline()?;
 
         if self.config.emit_created_series
             && let Some(created) = created
         {
-            self.encode_created(created)?;
+            self.encode_created(created, timestamp)?;
         }
 
         Ok(())
     }
 
-    fn encode_stateset(&mut self, states: Vec<(&str, bool)>) -> Result<()> {
+    fn encode_stateset(
+        &mut self,
+        states: &[(&str, bool)],
+        timestamp: Option<Duration>,
+    ) -> Result<()> {
         // pre-encode common labels once
         let common_labels = self.encode_common_labels_to_string()?;
 
@@ -715,7 +746,7 @@ where
             canonical_state_label.as_ref(),
         )?;
 
-        for (state, enabled) in states {
+        for &(state, enabled) in states {
             self.encode_metric_name()?;
             self.encode_label_set_with_common(
                 common_labels.as_ref(),
@@ -727,40 +758,45 @@ where
             } else {
                 self.writer.write_str("0")?;
             }
-            self.encode_timestamp()?;
+            self.encode_timestamp(timestamp)?;
             self.encode_newline()?;
         }
         Ok(())
     }
 
-    fn encode_info(&mut self, label_set: &dyn EncodeLabelSet) -> Result<()> {
+    fn encode_info(
+        &mut self,
+        label_set: &dyn EncodeLabelSet,
+        timestamp: Option<Duration>,
+    ) -> Result<()> {
         self.encode_metric_name()?;
         self.writer.write_str("_info")?;
         self.encode_label_set(Some(label_set))?;
         self.writer.write_str("1")?;
-        self.encode_timestamp()?;
+        self.encode_timestamp(timestamp)?;
         self.encode_newline()
     }
 
     fn encode_histogram(
         &mut self,
         buckets: &[Bucket],
-        exemplars: Option<&[Option<&dyn EncodeExemplar>]>,
+        exemplars: Option<&[Option<Exemplar<'_>>]>,
         count: u64,
         sum: f64,
         created: Option<Duration>,
+        timestamp: Option<Duration>,
     ) -> Result<()> {
         // encode `*_bucket` metrics
-        self.encode_buckets(buckets, exemplars)?;
+        self.encode_buckets(buckets, exemplars, timestamp)?;
         // encode `*_count` metric
-        self.encode_count(count)?;
+        self.encode_count(count, timestamp)?;
         // encode `*_sum` metric
-        self.encode_sum(sum)?;
+        self.encode_sum(sum, timestamp)?;
 
         if self.config.emit_created_series
             && let Some(created) = created
         {
-            self.encode_created(created)?;
+            self.encode_created(created, timestamp)?;
         }
 
         Ok(())
@@ -769,24 +805,26 @@ where
     fn encode_gauge_histogram(
         &mut self,
         buckets: &[Bucket],
-        exemplars: Option<&[Option<&dyn EncodeExemplar>]>,
+        exemplars: Option<&[Option<Exemplar<'_>>]>,
         count: u64,
         sum: f64,
+        timestamp: Option<Duration>,
     ) -> Result<()> {
         // encode `*_bucket` metrics
-        self.encode_buckets(buckets, exemplars)?;
+        self.encode_buckets(buckets, exemplars, timestamp)?;
         // encode `*_gcount` metric
-        self.encode_gcount(count)?;
+        self.encode_gcount(count, timestamp)?;
         // encode `*_gsum` metric
-        self.encode_gsum(sum)
+        self.encode_gsum(sum, timestamp)
     }
 
     fn encode_summary(
         &mut self,
         quantiles: &[Quantile],
-        sum: f64,
         count: u64,
+        sum: f64,
         created: Option<Duration>,
+        timestamp: Option<Duration>,
     ) -> Result<()> {
         // pre-encode common labels once
         let common_labels = self.encode_common_labels_to_string()?;
@@ -803,19 +841,19 @@ where
                 AdditionalLabelValue::F64(quantile.quantile()),
             )?;
             self.writer.write_str(zmij::Buffer::new().format(quantile.value()))?;
-            self.encode_timestamp()?;
+            self.encode_timestamp(timestamp)?;
             self.encode_newline()?;
         }
 
         // encode `*_count` metric
-        self.encode_count(count)?;
+        self.encode_count(count, timestamp)?;
         // encode `*_sum` metric
-        self.encode_sum(sum)?;
+        self.encode_sum(sum, timestamp)?;
 
         if self.config.emit_created_series
             && let Some(created) = created
         {
-            self.encode_created(created)?;
+            self.encode_created(created, timestamp)?;
         }
 
         Ok(())
@@ -829,7 +867,6 @@ where
             metric_name: self.metric_name.clone(),
             canonical_metric_name: self.canonical_metric_name.clone(),
             metric_type: self.metric_type,
-            timestamp: self.timestamp,
             const_labels: self.const_labels,
             family_labels: Some(label_set),
             config: self.config,
@@ -941,97 +978,5 @@ where
 
     encode_float_value_impls! {
         f32, f64
-    }
-}
-
-struct UnknownValueEncoder<'a, W> {
-    writer: &'a mut W,
-}
-
-impl<W> encoder::UnknownValueEncoder for UnknownValueEncoder<'_, W>
-where
-    W: fmt::Write,
-{
-    encode_integer_value_impls! {
-        i32, i64, isize, u32
-    }
-
-    encode_float_value_impls! {
-        f32, f64
-    }
-}
-
-struct GaugeValueEncoder<'a, W> {
-    writer: &'a mut W,
-}
-
-impl<W> encoder::GaugeValueEncoder for GaugeValueEncoder<'_, W>
-where
-    W: fmt::Write,
-{
-    encode_integer_value_impls! {
-        i32, i64, isize
-    }
-
-    encode_float_value_impls! {
-        f32, f64
-    }
-}
-
-struct CounterValueEncoder<'a, W> {
-    writer: &'a mut W,
-}
-
-impl<W> encoder::CounterValueEncoder for CounterValueEncoder<'_, W>
-where
-    W: fmt::Write,
-{
-    encode_integer_value_impls! {
-        u32, u64, usize
-    }
-
-    encode_float_value_impls! {
-        f32, f64
-    }
-}
-
-struct ExemplarEncoder<'a, W> {
-    writer: &'a mut W,
-    timestamp_format: TimestampFormat,
-
-    name_policy: NamePolicy,
-
-    // Check label-name collisions only within the exemplar label segment.
-    check_label_name_collisions: bool,
-}
-
-impl<W> encoder::ExemplarEncoder for ExemplarEncoder<'_, W>
-where
-    W: fmt::Write,
-{
-    fn encode(
-        &mut self,
-        labels: &dyn EncodeLabelSet,
-        value: f64,
-        timestamp: Option<Duration>,
-    ) -> Result<()> {
-        // # { labels } value [timestamp]
-        self.writer.write_str(" # {")?;
-
-        let mut collision_seen = self.check_label_name_collisions.then(HashMap::new);
-        let mut encoder =
-            LabelSetEncoder::new(self.writer, self.name_policy, collision_seen.as_mut());
-        labels.encode(&mut encoder)?;
-
-        self.writer.write_str("} ")?;
-
-        self.writer.write_str(zmij::Buffer::new().format(value))?;
-
-        if let Some(timestamp) = timestamp {
-            self.writer.write_str(" ")?;
-            write_timestamp(self.writer, timestamp, self.timestamp_format)?;
-        }
-
-        Ok(())
     }
 }

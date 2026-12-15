@@ -1,108 +1,122 @@
-use crate::error::Result;
-
-/// Trait for encoding unknown numeric values in metrics.
-pub trait UnknownValueEncoder {
-    /// Encodes a 32-bit signed integer value.
-    fn encode_i32(&mut self, value: i32) -> Result<()>;
-    /// Encodes a 64-bit signed integer value.
-    fn encode_i64(&mut self, value: i64) -> Result<()>;
-    /// Encodes a platform-specific signed integer value.
-    fn encode_isize(&mut self, value: isize) -> Result<()>;
-    /// Encodes a 32-bit unsigned integer value.
-    fn encode_u32(&mut self, value: u32) -> Result<()>;
-
-    /// Encodes a 32-bit floating point value.
-    fn encode_f32(&mut self, value: f32) -> Result<()>;
-    /// Encodes a 64-bit floating point value.
-    fn encode_f64(&mut self, value: f64) -> Result<()>;
+/// Encoded value of an unknown metric.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum UnknownValue {
+    /// A 64-bit signed integer value.
+    I64(i64),
+    /// A 64-bit unsigned integer value.
+    U64(u64),
+    /// A 32-bit floating point value.
+    F32(f32),
+    /// A 64-bit floating point value.
+    F64(f64),
 }
 
-/// Trait for encoding unknown metric values.
-pub trait EncodeUnknownValue {
-    /// Encodes the value using the provided [`UnknownValueEncoder`].
-    fn encode(&self, encoder: &mut dyn UnknownValueEncoder) -> Result<()>;
+impl UnknownValue {
+    /// Converts this value to `f64`.
+    #[inline]
+    pub const fn as_f64(self) -> f64 {
+        match self {
+            Self::I64(value) => value as f64,
+            Self::U64(value) => value as f64,
+            Self::F32(value) => value as f64,
+            Self::F64(value) => value,
+        }
+    }
 }
 
-macro_rules! impl_encode_unknown_value {
-    ($($value:ty),*) => (
-        paste::paste! { $(
-            impl EncodeUnknownValue for $value {
-                fn encode(&self, encoder: &mut dyn UnknownValueEncoder) -> Result<()> {
-                    encoder.[<encode_ $value>](*self)
+/// Encoded value of a gauge metric.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum GaugeValue {
+    /// A 64-bit signed integer value.
+    I64(i64),
+    /// A 32-bit floating point value.
+    F32(f32),
+    /// A 64-bit floating point value.
+    F64(f64),
+}
+
+impl GaugeValue {
+    /// Converts this value to `f64`.
+    #[inline]
+    pub const fn as_f64(self) -> f64 {
+        match self {
+            Self::I64(value) => value as f64,
+            Self::F32(value) => value as f64,
+            Self::F64(value) => value,
+        }
+    }
+}
+
+/// Encoded value of a counter metric.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum CounterValue {
+    /// A 64-bit unsigned integer value.
+    U64(u64),
+    /// A 32-bit floating point value.
+    F32(f32),
+    /// A 64-bit floating point value.
+    F64(f64),
+}
+
+impl CounterValue {
+    /// Converts this value to `f64`.
+    #[inline]
+    pub const fn as_f64(self) -> f64 {
+        match self {
+            Self::U64(value) => value as f64,
+            Self::F32(value) => value as f64,
+            Self::F64(value) => value,
+        }
+    }
+}
+
+macro_rules! impl_from_value {
+    ($enum:ident { $($($ty:ty),+ => $variant:ident $(as $target:ty)?);* $(;)? }) => {
+        $(
+            impl_from_value!(@group $enum; $($ty),+ => $variant $(as $target)?);
+        )*
+    };
+    (@group $enum:ident; $($ty:ty),+ => $variant:ident) => {
+        $(
+            impl From<$ty> for $enum {
+                #[inline]
+                fn from(value: $ty) -> Self {
+                    Self::$variant(value)
                 }
             }
-        )* }
-    )
-}
-
-impl_encode_unknown_value! { i32, i64, isize, u32, f32, f64 }
-
-/// Trait for encoding gauge numeric values in metrics.
-pub trait GaugeValueEncoder {
-    /// Encodes a 32-bit signed integer value.
-    fn encode_i32(&mut self, value: i32) -> Result<()>;
-    /// Encodes a 64-bit signed integer value.
-    fn encode_i64(&mut self, value: i64) -> Result<()>;
-    /// Encodes a platform-specific signed integer value.
-    fn encode_isize(&mut self, value: isize) -> Result<()>;
-
-    /// Encodes a 32-bit floating point value.
-    fn encode_f32(&mut self, value: f32) -> Result<()>;
-    /// Encodes a 64-bit floating point value.
-    fn encode_f64(&mut self, value: f64) -> Result<()>;
-}
-
-/// Trait for encoding gauge metric values.
-pub trait EncodeGaugeValue {
-    /// Encodes the gauge value using the provided [`GaugeValueEncoder`].
-    fn encode(&self, encoder: &mut dyn GaugeValueEncoder) -> Result<()>;
-}
-
-macro_rules! impl_encode_gauge_value {
-    ($($value:ty),*) => (
-        paste::paste! { $(
-            impl EncodeGaugeValue for $value {
-                fn encode(&self, encoder: &mut dyn GaugeValueEncoder) -> Result<()> {
-                    encoder.[<encode_ $value>](*self)
+        )+
+    };
+    (@group $enum:ident; $($ty:ty),+ => $variant:ident as $target:ty) => {
+        $(
+            impl From<$ty> for $enum {
+                #[inline]
+                fn from(value: $ty) -> Self {
+                    Self::$variant(value as $target)
                 }
             }
-        )* }
-    )
+        )+
+    };
 }
 
-impl_encode_gauge_value! { i32, i64, isize, f32, f64 }
+impl_from_value!(UnknownValue {
+    i64 => I64;
+    i32, isize => I64 as i64;
+    u64 => U64;
+    u32, usize => U64 as u64;
+    f32 => F32;
+    f64 => F64;
+});
 
-/// Trait for encoding counter numeric values in metrics.
-pub trait CounterValueEncoder {
-    /// Encodes a 32-bit unsigned integer value.
-    fn encode_u32(&mut self, value: u32) -> Result<()>;
-    /// Encodes a 64-bit unsigned integer value.
-    fn encode_u64(&mut self, value: u64) -> Result<()>;
-    /// Encodes a platform-specific unsigned integer value.
-    fn encode_usize(&mut self, value: usize) -> Result<()>;
+impl_from_value!(GaugeValue {
+    i64 => I64;
+    i32, isize => I64 as i64;
+    f32 => F32;
+    f64 => F64;
+});
 
-    /// Encodes a 32-bit floating point value.
-    fn encode_f32(&mut self, value: f32) -> Result<()>;
-    /// Encodes a 64-bit floating point value.
-    fn encode_f64(&mut self, value: f64) -> Result<()>;
-}
-
-/// Trait for encoding counter metric values.
-pub trait EncodeCounterValue {
-    /// Encodes the counter value using the provided [`CounterValueEncoder`].
-    fn encode(&self, encoder: &mut dyn CounterValueEncoder) -> Result<()>;
-}
-
-macro_rules! impl_encode_counter_value {
-    ($($value:ty),*) => (
-        paste::paste! { $(
-            impl EncodeCounterValue for $value {
-                fn encode(&self, encoder: &mut dyn CounterValueEncoder) -> Result<()> {
-                    encoder.[<encode_ $value>](*self)
-                }
-            }
-        )* }
-    )
-}
-
-impl_encode_counter_value! { u32, u64, usize, f32, f64 }
+impl_from_value!(CounterValue {
+    u64 => U64;
+    u32, usize => U64 as u64;
+    f32 => F32;
+    f64 => F64;
+});

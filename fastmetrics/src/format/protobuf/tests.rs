@@ -11,7 +11,7 @@ use prost_types::Timestamp;
 
 use super::{ProtobufProfile, encode, encode_with, prometheus_data_model as proto};
 use crate::{
-    encoder::{self, EncodeExemplar, EncodeLabelSet, EncodeLabelValue, EncodeMetric},
+    encoder::{self, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar},
     error::{Error, Result},
     metrics::{counter::Counter, family::Family, info::Info, lazy_group::LazyGroup},
     raw::{MetricLabelSet, MetricType, TypedMetric, bucket::Bucket, quantile::Quantile},
@@ -138,7 +138,7 @@ fn expected_fixture() -> Vec<proto::MetricFamily> {
             proto::Bucket {
                 cumulative_count: Some(u64::MAX),
                 upper_bound: Some(f64::INFINITY),
-                exemplar: Some(proto::Exemplar::default()),
+                exemplar: None,
                 ..Default::default()
             },
         ];
@@ -225,30 +225,43 @@ struct Point<const KIND: u8>(u64);
 
 impl<const KIND: u8> EncodeMetric for Point<KIND> {
     fn encode(&self, encoder: &mut dyn encoder::MetricEncoder) -> Result<()> {
-        let created = Some(if self.0 == 0 { Duration::ZERO } else { Duration::MAX });
-        let exemplar = TestExemplar(self.0);
-        let exemplars: [Option<&dyn EncodeExemplar>; 2] = [Some(&exemplar), Some(&())];
+        let timestamp = Some(if self.0 == 0 { Duration::ZERO } else { Duration::MAX });
+        let created = timestamp;
+        let exemplar_labels = TestExemplarLabels;
+        let exemplar =
+            Exemplar::new(&exemplar_labels, 2.5, Some(Duration::new(self.0, 123_456_789)));
+        let exemplars = [Some(exemplar), None];
         let buckets = [Bucket::new(1.0, u64::MAX), Bucket::new(f64::INFINITY, 1)];
         match KIND {
-            0 => encoder.encode_unknown(&-0.0_f64),
-            1 => encoder.encode_gauge(&-42_i64),
-            2 => encoder.encode_counter(&u64::MAX, Some(&exemplar), created),
-            3 => encoder.encode_stateset(vec![("ready", true), ("idle", false)]),
-            4 => encoder.encode_info(&TestLabels),
-            5 => encoder.encode_histogram(&buckets, Some(&exemplars), u64::MAX, 3.5, created),
-            6 => encoder.encode_gauge_histogram(&buckets, Some(&exemplars), u64::MAX, -3.5),
+            0 => encoder.encode_unknown((-0.0_f64).into(), timestamp),
+            1 => encoder.encode_gauge((-42_i64).into(), timestamp),
+            2 => encoder.encode_counter(u64::MAX.into(), Some(exemplar), created, timestamp),
+            3 => encoder.encode_stateset(&[("ready", true), ("idle", false)], timestamp),
+            4 => encoder.encode_info(&TestLabels, timestamp),
+            5 => encoder.encode_histogram(
+                &buckets,
+                Some(&exemplars),
+                u64::MAX,
+                3.5,
+                created,
+                timestamp,
+            ),
+            6 => encoder.encode_gauge_histogram(
+                &buckets,
+                Some(&exemplars),
+                u64::MAX,
+                -3.5,
+                timestamp,
+            ),
             7 => encoder.encode_summary(
                 &[Quantile::new(0.5, 1.5), Quantile::new(0.99, 3.5)],
-                5.0,
                 2,
+                5.0,
                 created,
+                timestamp,
             ),
             _ => unreachable!(),
         }
-    }
-
-    fn timestamp(&self) -> Option<Duration> {
-        Some(if self.0 == 0 { Duration::ZERO } else { Duration::MAX })
     }
 }
 
@@ -273,12 +286,12 @@ impl EncodeLabelValue for ChunkedValue {
     }
 }
 
-struct TestExemplar(u64);
+struct TestExemplarLabels;
 
-impl EncodeExemplar for TestExemplar {
-    fn encode(&self, encoder: &mut dyn encoder::ExemplarEncoder) -> Result<()> {
-        encoder.encode(&TestLabels, 1.5, Some(Duration::ZERO))?;
-        encoder.encode(&[("trace_id", "abc")], 2.5, Some(Duration::new(self.0, 123_456_789)))
+impl EncodeLabelSet for TestExemplarLabels {
+    fn encode(&self, encoder: &mut dyn encoder::LabelSetEncoder) -> Result<()> {
+        TestLabels.encode(encoder)?;
+        encoder.encode("trace_id", &"abc")
     }
 }
 
@@ -385,11 +398,14 @@ fn fused_samples_match_expected_message_trees_at_length_boundaries() {
 
     impl EncodeMetric for PlainHistogram {
         fn encode(&self, encoder: &mut dyn encoder::MetricEncoder) -> Result<()> {
-            encoder.encode_histogram(&self.buckets, None, self.count, 3.5, None)
-        }
-
-        fn timestamp(&self) -> Option<Duration> {
-            Some(self.timestamp)
+            encoder.encode_histogram(
+                &self.buckets,
+                None,
+                self.count,
+                3.5,
+                None,
+                Some(self.timestamp),
+            )
         }
     }
 
@@ -487,7 +503,7 @@ impl MetricLabelSet for FailingMetric {
 
 impl EncodeMetric for FailingMetric {
     fn encode(&self, encoder: &mut dyn encoder::MetricEncoder) -> Result<()> {
-        encoder.encode_gauge(&1_i64)?;
+        encoder.encode_gauge(1_i64.into(), None)?;
         Err(Error::invalid("collection failed"))
     }
 }

@@ -9,14 +9,11 @@
 use std::{marker::PhantomData, sync::Arc, time::Duration};
 
 use super::scrape_ctx;
-use crate::{
-    encoder::{EncodeCounterValue, EncodeGaugeValue},
-    metrics::{
-        counter::{CounterValue, LazyCounter},
-        gauge::{GaugeValue, LazyGauge},
-        internal::lazy::LazySource,
-        lazy_group::LazyGroup,
-    },
+use crate::metrics::{
+    counter::{CounterValue, LazyCounter},
+    gauge::{GaugeValue, LazyGauge},
+    internal::lazy::LazySource,
+    lazy_group::LazyGroup,
 };
 
 /// Constructs a `LazyCounter` derived from the shared `LazyGroup` sample.
@@ -31,7 +28,7 @@ pub(crate) fn counter_from_group<S, N, M>(
 where
     S: Send + Sync + 'static,
     M: Fn(&S) -> N + Send + Sync + 'static,
-    N: EncodeCounterValue + CounterValue + 'static,
+    N: CounterValue + 'static,
 {
     LazyCounter::from_source(Arc::new(GroupedLazySource::<S, N, _>::new(group, map)), created)
 }
@@ -44,7 +41,7 @@ pub(crate) fn gauge_from_group<S, N, M>(group: LazyGroup<S>, map: M) -> LazyGaug
 where
     S: Send + Sync + 'static,
     M: Fn(&S) -> N + Send + Sync + 'static,
-    N: EncodeGaugeValue + GaugeValue + 'static,
+    N: GaugeValue + 'static,
 {
     LazyGauge::from_source(Arc::new(GroupedLazySource::<S, N, _>::new(group, map)))
 }
