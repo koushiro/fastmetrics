@@ -26,12 +26,9 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::{
-    encoder::{EncodeCounterValue, EncodeGaugeValue},
-    metrics::{
-        counter::{CounterValue, LazyCounter},
-        gauge::{GaugeValue, LazyGauge},
-    },
+use crate::metrics::{
+    counter::{CounterValue, LazyCounter},
+    gauge::{GaugeValue, LazyGauge},
 };
 
 mod id;
@@ -103,7 +100,7 @@ where
     pub fn counter<N, M>(&self, map: M) -> LazyCounter<N>
     where
         M: Fn(&S) -> N + Send + Sync + 'static,
-        N: EncodeCounterValue + CounterValue + 'static,
+        N: CounterValue + 'static,
     {
         source::counter_from_group(self.clone(), map, None)
     }
@@ -112,7 +109,7 @@ where
     pub fn counter_with_created<N, M>(&self, map: M, created: Duration) -> LazyCounter<N>
     where
         M: Fn(&S) -> N + Send + Sync + 'static,
-        N: EncodeCounterValue + CounterValue + 'static,
+        N: CounterValue + 'static,
     {
         source::counter_from_group(self.clone(), map, Some(created))
     }
@@ -124,7 +121,7 @@ where
     pub fn gauge<N, M>(&self, map: M) -> LazyGauge<N>
     where
         M: Fn(&S) -> N + Send + Sync + 'static,
-        N: EncodeGaugeValue + GaugeValue + 'static,
+        N: GaugeValue + 'static,
     {
         source::gauge_from_group(self.clone(), map)
     }

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 use crate::{
     encoder::*,
@@ -430,14 +432,6 @@ fn v1_dots_stateset_escapes_state_label_name_once() {
 
 #[test]
 fn v1_underscores_rejects_exemplar_label_name_collisions_after_escaping() {
-    struct CollidingExemplar;
-
-    impl EncodeExemplar for CollidingExemplar {
-        fn encode(&self, encoder: &mut dyn ExemplarEncoder) -> Result<()> {
-            encoder.encode(&[("a-b", "x"), ("a/b", "y")], 1.0, None)
-        }
-    }
-
     #[derive(Copy, Clone)]
     struct ExemplarCounterMetric;
 
@@ -451,7 +445,13 @@ fn v1_underscores_rejects_exemplar_label_name_collisions_after_escaping() {
 
     impl EncodeMetric for ExemplarCounterMetric {
         fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-            encoder.encode_counter(&1_u64, Some(&CollidingExemplar), None)
+            let labels = [("a-b", "x"), ("a/b", "y")];
+            encoder.encode_counter(
+                1_u64.into(),
+                Some(Exemplar::new(&labels, 1.0, None)),
+                None,
+                None,
+            )
         }
     }
 
@@ -472,14 +472,6 @@ fn v1_underscores_rejects_exemplar_label_name_collisions_after_escaping() {
 
 #[test]
 fn legacy_profiles_reject_exemplar_label_name_collisions_after_escaping() {
-    struct CollidingExemplar;
-
-    impl EncodeExemplar for CollidingExemplar {
-        fn encode(&self, encoder: &mut dyn ExemplarEncoder) -> Result<()> {
-            encoder.encode(&[("a-b", "x"), ("a/b", "y")], 1.0, None)
-        }
-    }
-
     #[derive(Copy, Clone)]
     struct ExemplarCounterMetric;
 
@@ -493,7 +485,13 @@ fn legacy_profiles_reject_exemplar_label_name_collisions_after_escaping() {
 
     impl EncodeMetric for ExemplarCounterMetric {
         fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-            encoder.encode_counter(&1_u64, Some(&CollidingExemplar), None)
+            let labels = [("a-b", "x"), ("a/b", "y")];
+            encoder.encode_counter(
+                1_u64.into(),
+                Some(Exemplar::new(&labels, 1.0, None)),
+                None,
+                None,
+            )
         }
     }
 
@@ -580,5 +578,94 @@ fn skipped_optional_labels_do_not_emit_stray_commas_or_empty_braces() {
     assert!(
         output.contains("latency_bucket{env=\"prod\",le=\"1.0\"} 1\n"),
         "unexpected output:\n{output}"
+    );
+}
+
+#[test]
+fn family_preserves_child_metric_timestamps() {
+    #[derive(Clone, Eq, PartialEq, Hash)]
+    struct KindLabel(&'static str);
+
+    impl LabelSetSchema for KindLabel {
+        fn names() -> Option<&'static [&'static str]> {
+            Some(&["kind"])
+        }
+    }
+
+    impl EncodeLabelSet for KindLabel {
+        fn encode(&self, encoder: &mut dyn LabelSetEncoder) -> Result<()> {
+            encoder.encode("kind", &self.0)
+        }
+    }
+
+    struct TimestampedGauge {
+        value: i64,
+        timestamp: Option<Duration>,
+    }
+
+    impl TypedMetric for TimestampedGauge {
+        const TYPE: MetricType = MetricType::Gauge;
+    }
+
+    impl MetricLabelSet for TimestampedGauge {
+        type LabelSet = ();
+    }
+
+    impl EncodeMetric for TimestampedGauge {
+        fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
+            encoder.encode_gauge(self.value.into(), self.timestamp)
+        }
+    }
+
+    let mut registry = Registry::default();
+    let family = Family::<KindLabel, TimestampedGauge>::new_with_labels(|label| match label.0 {
+        "nanos" => TimestampedGauge {
+            value: 10,
+            timestamp: Some(Duration::new(1_700_000_000, 123_456_789)),
+        },
+        "whole_secs" => {
+            TimestampedGauge { value: 15, timestamp: Some(Duration::from_secs(1_700_000_000)) }
+        },
+        "max_ts" => TimestampedGauge { value: 18, timestamp: Some(Duration::MAX) },
+        _ => TimestampedGauge { value: 20, timestamp: None },
+    });
+    family.with_or_new(&KindLabel("nanos"), |_| {});
+    family.with_or_new(&KindLabel("whole_secs"), |_| {});
+    family.with_or_new(&KindLabel("max_ts"), |_| {});
+    family.with_or_new(&KindLabel("without_ts"), |_| {});
+    registry.register("temperature", "Current temperature", family).unwrap();
+
+    let mut openmetrics = String::new();
+    encode(&mut openmetrics, &registry, TextProfile::OpenMetricsV0_0_1).unwrap();
+    assert!(
+        openmetrics.contains("temperature{kind=\"nanos\"} 10 1700000000.123456789\n"),
+        "unexpected OpenMetrics output:\n{openmetrics}"
+    );
+    assert!(
+        openmetrics.contains("temperature{kind=\"whole_secs\"} 15 1700000000\n"),
+        "unexpected OpenMetrics output:\n{openmetrics}"
+    );
+    assert!(
+        openmetrics.contains("temperature{kind=\"without_ts\"} 20\n"),
+        "unexpected OpenMetrics output:\n{openmetrics}"
+    );
+
+    let mut prometheus = String::new();
+    encode(&mut prometheus, &registry, TextProfile::PrometheusV0_0_4).unwrap();
+    assert!(
+        prometheus.contains("temperature{kind=\"nanos\"} 10 1700000000123\n"),
+        "unexpected Prometheus output:\n{prometheus}"
+    );
+    assert!(
+        prometheus.contains("temperature{kind=\"whole_secs\"} 15 1700000000000\n"),
+        "unexpected Prometheus output:\n{prometheus}"
+    );
+    assert!(
+        prometheus.contains(&format!("temperature{{kind=\"max_ts\"}} 18 {}\n", i64::MAX)),
+        "unexpected Prometheus output:\n{prometheus}"
+    );
+    assert!(
+        prometheus.contains("temperature{kind=\"without_ts\"} 20\n"),
+        "unexpected Prometheus output:\n{prometheus}"
     );
 }

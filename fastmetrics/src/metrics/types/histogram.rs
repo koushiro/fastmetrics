@@ -165,7 +165,7 @@ impl EncodeMetric for Histogram {
         self.with_snapshot(|s| {
             let buckets = s.buckets();
             let exemplars = None;
-            encoder.encode_histogram(buckets, exemplars, s.count(), s.sum(), created)
+            encoder.encode_histogram(buckets, exemplars, s.count(), s.sum(), created, None)
         })
     }
 }

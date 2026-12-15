@@ -1,4 +1,4 @@
-//! Encoder module provides traits for encoding metrics and their metadata.
+//! Encoder module provides traits and types for encoding metrics and their labels.
 
 mod exemplar;
 mod label_set;
@@ -9,26 +9,8 @@ use std::time::Duration;
 pub use self::{exemplar::*, label_set::*, value::*};
 use crate::{
     error::Result,
-    raw::{Metadata, bucket::Bucket, quantile::Quantile},
+    raw::{bucket::Bucket, quantile::Quantile},
 };
-
-/// Trait for encoding metric with metadata.
-///
-/// This trait is responsible for encoding metric with the metadata, which includes:
-///
-/// - name
-/// - TYPE (gauge, counter, etc.)
-/// - HELP
-/// - UNIT (if any)
-pub trait MetricFamilyEncoder {
-    /// Encodes metric with metadata.
-    ///
-    /// # Arguments
-    ///
-    /// * `metadata` - The metadata to encode, containing name, type, help and unit
-    /// * `metric` - The metric to encode
-    fn encode(&mut self, metadata: &Metadata, metric: &dyn EncodeMetric) -> Result<()>;
-}
 
 /// Trait for encoding different types of metrics.
 ///
@@ -38,24 +20,33 @@ pub trait MetricFamilyEncoder {
 /// [OpenMetrics]: https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md#metric-types
 pub trait MetricEncoder {
     /// Encodes an unknown metric.
-    fn encode_unknown(&mut self, value: &dyn EncodeUnknownValue) -> Result<()>;
+    fn encode_unknown(&mut self, value: UnknownValue, timestamp: Option<Duration>) -> Result<()>;
 
     /// Encodes a gauge metric.
-    fn encode_gauge(&mut self, value: &dyn EncodeGaugeValue) -> Result<()>;
+    fn encode_gauge(&mut self, value: GaugeValue, timestamp: Option<Duration>) -> Result<()>;
 
     /// Encodes a counter metric.
     fn encode_counter(
         &mut self,
-        total: &dyn EncodeCounterValue,
-        exemplar: Option<&dyn EncodeExemplar>,
+        total: CounterValue,
+        exemplar: Option<Exemplar<'_>>,
         created: Option<Duration>,
+        timestamp: Option<Duration>,
     ) -> Result<()>;
 
     /// Encodes a stateset metric.
-    fn encode_stateset(&mut self, states: Vec<(&str, bool)>) -> Result<()>;
+    fn encode_stateset(
+        &mut self,
+        states: &[(&str, bool)],
+        timestamp: Option<Duration>,
+    ) -> Result<()>;
 
     /// Encodes an info metric.
-    fn encode_info(&mut self, label_set: &dyn EncodeLabelSet) -> Result<()>;
+    fn encode_info(
+        &mut self,
+        label_set: &dyn EncodeLabelSet,
+        timestamp: Option<Duration>,
+    ) -> Result<()>;
 
     /// Encodes a histogram metric.
     ///
@@ -63,10 +54,11 @@ pub trait MetricEncoder {
     fn encode_histogram(
         &mut self,
         buckets: &[Bucket],
-        exemplars: Option<&[Option<&dyn EncodeExemplar>]>,
+        exemplars: Option<&[Option<Exemplar<'_>>]>,
         count: u64,
         sum: f64,
         created: Option<Duration>,
+        timestamp: Option<Duration>,
     ) -> Result<()>;
 
     /// Encodes a gauge histogram metric.
@@ -75,18 +67,20 @@ pub trait MetricEncoder {
     fn encode_gauge_histogram(
         &mut self,
         buckets: &[Bucket],
-        exemplars: Option<&[Option<&dyn EncodeExemplar>]>,
+        exemplars: Option<&[Option<Exemplar<'_>>]>,
         count: u64,
         sum: f64,
+        timestamp: Option<Duration>,
     ) -> Result<()>;
 
     /// Encodes a summary metric.
     fn encode_summary(
         &mut self,
         quantiles: &[Quantile],
-        sum: f64,
         count: u64,
+        sum: f64,
         created: Option<Duration>,
+        timestamp: Option<Duration>,
     ) -> Result<()>;
 
     /// Encodes a metric with the specified label set.
@@ -101,11 +95,6 @@ pub trait EncodeMetric: Send + Sync {
     /// Encodes this metric using the provided [`MetricEncoder`].
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()>;
 
-    /// Returns the unix timestamp of this metric.
-    fn timestamp(&self) -> Option<Duration> {
-        None
-    }
-
     /// Returns `true` if the metric is empty.
     ///
     /// An "empty" metric is one that has no data points to expose.
@@ -114,7 +103,7 @@ pub trait EncodeMetric: Send + Sync {
     /// lines for the metric family will not be rendered.
     ///
     /// The definition of "empty" depends on the metric type:
-    // - `Counter`, `Gauge`, `Histogram` and `GaugeHistogram` are never considered empty.
+    /// - `Counter`, `Gauge`, `Histogram` and `GaugeHistogram` are never considered empty.
     ///   A value of `0` is a valid and meaningful state that should be exposed.
     ///   An unobserved `Histogram` is still represented with a `_count` of `0`, a `_sum` of `0`,
     ///   and bucket counts of `0`.
@@ -131,10 +120,6 @@ pub trait EncodeMetric: Send + Sync {
 impl EncodeMetric for Box<dyn EncodeMetric> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
         (**self).encode(encoder)
-    }
-
-    fn timestamp(&self) -> Option<Duration> {
-        (**self).timestamp()
     }
 
     fn is_empty(&self) -> bool {

@@ -17,14 +17,14 @@ use std::{
 };
 
 use crate::{
-    encoder::{EncodeCounterValue, EncodeMetric, MetricEncoder},
+    encoder::{self, EncodeMetric, MetricEncoder},
     error::Result,
     metrics::internal::lazy::{LazySource, PlainLazySource},
     raw::{Atomic, AtomicF32, AtomicF64, MetricLabelSet, MetricType, Number, TypedMetric},
 };
 
 /// A marker trait for **counter** metric value.
-pub trait CounterValue<Rhs = Self>: Number + AddAssign<Rhs> {
+pub trait CounterValue<Rhs = Self>: Number + AddAssign<Rhs> + Into<encoder::CounterValue> {
     /// The atomic type corresponding to this counter value.
     type Atomic: Atomic<Value = Self>;
 }
@@ -225,11 +225,11 @@ impl<N: CounterValue> MetricLabelSet for Counter<N> {
     type LabelSet = ();
 }
 
-impl<N: EncodeCounterValue + CounterValue> EncodeMetric for Counter<N> {
+impl<N: CounterValue> EncodeMetric for Counter<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
         let total = self.total();
         let created = self.created();
-        encoder.encode_counter(&total, None, created)
+        encoder.encode_counter(total.into(), None, created, None)
     }
 }
 
@@ -312,11 +312,11 @@ impl<N> MetricLabelSet for ConstCounter<N> {
     type LabelSet = ();
 }
 
-impl<N: EncodeCounterValue + CounterValue> EncodeMetric for ConstCounter<N> {
+impl<N: CounterValue> EncodeMetric for ConstCounter<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
         let total = self.total();
         let created = self.created();
-        encoder.encode_counter(&total, None, created)
+        encoder.encode_counter(total.into(), None, created, None)
     }
 }
 
@@ -397,10 +397,10 @@ impl<N> MetricLabelSet for LazyCounter<N> {
     type LabelSet = ();
 }
 
-impl<N: EncodeCounterValue + CounterValue + 'static> EncodeMetric for LazyCounter<N> {
+impl<N: CounterValue + 'static> EncodeMetric for LazyCounter<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
         let total = self.fetch();
-        encoder.encode_counter(&total, None, self.created)
+        encoder.encode_counter(total.into(), None, self.created, None)
     }
 }
 

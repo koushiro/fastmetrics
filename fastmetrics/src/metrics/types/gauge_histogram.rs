@@ -133,7 +133,7 @@ impl EncodeMetric for GaugeHistogram {
         self.with_snapshot(|s| {
             let buckets = s.buckets();
             let exemplars = None;
-            encoder.encode_gauge_histogram(buckets, exemplars, s.count(), s.sum())
+            encoder.encode_gauge_histogram(buckets, exemplars, s.count(), s.sum(), None)
         })
     }
 }

@@ -38,7 +38,7 @@ where
     LS: EncodeLabelSet + Send + Sync,
 {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-        encoder.encode_info(self.get())
+        encoder.encode_info(self.get(), None)
     }
 }
 

@@ -661,8 +661,6 @@ fn validate_const_labels_config(
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::{encoder::MetricEncoder, error::ErrorKind};
 
@@ -838,10 +836,6 @@ mod tests {
     impl EncodeMetric for DummyCounter {
         fn encode(&self, _encoder: &mut dyn MetricEncoder) -> Result<()> {
             Ok(())
-        }
-
-        fn timestamp(&self) -> Option<Duration> {
-            None
         }
     }
 

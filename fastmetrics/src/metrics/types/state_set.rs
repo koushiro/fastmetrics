@@ -131,8 +131,7 @@ impl<T: StateSetValue> MetricLabelSet for StateSet<T> {
 
 impl<T: StateSetValue> EncodeMetric for StateSet<T> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-        let states = self.states();
-        encoder.encode_stateset(states)
+        encode_states(self.get(), encoder)
     }
 }
 
@@ -213,8 +212,23 @@ impl<T: StateSetValue> MetricLabelSet for ConstStateSet<T> {
 
 impl<T: StateSetValue> EncodeMetric for ConstStateSet<T> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-        let states = self.states();
-        encoder.encode_stateset(states)
+        encode_states(self.get(), encoder)
+    }
+}
+
+fn encode_states<T: StateSetValue>(current: &T, encoder: &mut dyn MetricEncoder) -> Result<()> {
+    const STACK_CAP: usize = 16;
+
+    let variants = T::variants();
+    if variants.len() <= STACK_CAP {
+        let mut buf = [("", false); STACK_CAP];
+        for (slot, variant) in buf.iter_mut().zip(variants) {
+            *slot = (variant.as_str(), variant == current);
+        }
+        encoder.encode_stateset(&buf[..variants.len()], None)
+    } else {
+        let states = gen_states(current);
+        encoder.encode_stateset(&states, None)
     }
 }
 
