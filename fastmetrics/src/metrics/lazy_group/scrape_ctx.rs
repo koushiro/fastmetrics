@@ -5,79 +5,97 @@
 //! `LazyGroup` to share a single expensive sampling operation per scrape.
 //!
 //! The scope is intentionally crate-private. Users should interact with this capability via
-//! `metrics::LazyGroup`, `metrics::gauge::LazyGauge` and `metrics::counter::LazyCounter`.
+//! `metrics::lazy_group::LazyGroup`, `metrics::gauge::LazyGauge`, and
+//! `metrics::counter::LazyCounter`.
 
-use std::{any::Any, cell::RefCell, collections::HashMap};
+use std::{
+    any::Any,
+    cell::RefCell,
+    collections::{HashMap, hash_map},
+    marker::PhantomData,
+    rc::Rc,
+};
 
-use super::LazyGroupId;
+use super::id::LazyGroupId;
 
 thread_local! {
     static STACK: RefCell<Vec<ScrapeContext>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Enters a new scrape scope on the current thread.
+/// Runs `f` inside a fresh scrape scope on the current thread.
 ///
-/// The returned guard will exit the scope when dropped.
-///
-/// This is designed to be invoked by encoder entrypoints (e.g. `format::text::encode`),
-/// so that all metrics encoded during that call can share scrape-scoped caches.
+/// The scope is automatically popped when `f` returns or unwinds.
 #[inline]
-pub(crate) fn enter() -> ScrapeGuard {
+pub(crate) fn with_scope<R>(f: impl FnOnce() -> R) -> R {
+    struct ScrapeGuard {
+        // Ensure the guard cannot cross threads (`!Send + !Sync`).
+        _not_send_sync: PhantomData<*const ()>,
+    }
+
+    impl Drop for ScrapeGuard {
+        fn drop(&mut self) {
+            STACK.with(|stack| {
+                let mut stack = stack.borrow_mut();
+                let _ = stack.pop();
+            });
+        }
+    }
+
     STACK.with(|stack| stack.borrow_mut().push(ScrapeContext::default()));
-    ScrapeGuard { _private: () }
+    let _guard = ScrapeGuard { _not_send_sync: PhantomData };
+    f()
 }
 
-/// Executes `f` with access to the current scrape context, if one exists.
-///
-/// Returns `None` if no scrape scope is active on the current thread.
+/// Returns `true` if a scrape scope is currently active on the current thread.
 #[inline]
-pub(crate) fn with_current<R>(f: impl FnOnce(&mut ScrapeContext) -> R) -> Option<R> {
+pub(crate) fn is_active() -> bool {
+    STACK.with(|stack| !stack.borrow().is_empty())
+}
+
+/// Looks up a cached sample for `key` in the current scrape scope.
+///
+/// Releases the `RefCell` borrow before returning so caller callbacks can safely re-enter
+/// `scrape_ctx` without triggering `BorrowMutError`.
+#[inline]
+pub(crate) fn get<T: 'static>(key: LazyGroupId) -> Option<Rc<T>> {
     STACK.with(|stack| {
-        let mut stack = stack.borrow_mut();
-        let ctx = stack.last_mut()?;
-        Some(f(ctx))
+        let stack = stack.borrow();
+        let ctx = stack.last()?;
+        let value = ctx.samples.get(&key)?;
+        // Correctness: a given `LazyGroupId` must only ever be used with a single sample type `T`.
+        Some(
+            Rc::clone(value)
+                .downcast::<T>()
+                .expect("lazy_group::scrape_ctx: cached sample type mismatch"),
+        )
     })
 }
 
-/// A guard object that exits a scrape scope when dropped.
-pub(crate) struct ScrapeGuard {
-    _private: (),
-}
-
-impl Drop for ScrapeGuard {
-    fn drop(&mut self) {
-        STACK.with(|stack| {
-            let mut stack = stack.borrow_mut();
-            let _ = stack.pop();
-        });
-    }
+/// Inserts `value` for `key` in the current scrape scope if absent, returning the cached handle.
+///
+/// Releases the `RefCell` borrow before returning so caller callbacks can safely re-enter
+/// `scrape_ctx` without triggering `BorrowMutError`.
+#[inline]
+pub(crate) fn insert_if_absent<T: 'static>(key: LazyGroupId, value: Rc<T>) -> Rc<T> {
+    STACK.with(|stack| {
+        let mut stack = stack.borrow_mut();
+        let Some(ctx) = stack.last_mut() else {
+            return value;
+        };
+        match ctx.samples.entry(key) {
+            hash_map::Entry::Occupied(entry) => Rc::clone(entry.get())
+                .downcast::<T>()
+                .expect("lazy_group::scrape_ctx: cached sample type mismatch"),
+            hash_map::Entry::Vacant(entry) => {
+                entry.insert(Rc::clone(&value) as Rc<dyn Any>);
+                value
+            },
+        }
+    })
 }
 
 #[derive(Default)]
-pub(crate) struct ScrapeContext {
-    // Keyed by LazyGroup id. Values are type-erased samples.
-    samples: HashMap<LazyGroupId, Box<dyn Any + Send + Sync>>,
-}
-
-impl ScrapeContext {
-    /// Gets the cached sample for `key`, initializing it with `init` if absent.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a value for `key` exists but is of a different type than `T`.
-    #[inline]
-    pub(crate) fn get_or_init<T>(&mut self, key: LazyGroupId, init: impl FnOnce() -> T) -> &T
-    where
-        T: Any + Send + Sync,
-    {
-        let value = self.samples.entry(key).or_insert_with(|| Box::new(init()));
-
-        // Correctness: a given `LazyGroupId` must only ever be used with a single sample type `T`.
-        //
-        // If this panics, the scrape context's internal cache has become inconsistent, most likely
-        // because the same `LazyGroupId` was used with different sample types in a prior call.
-        value
-            .downcast_ref::<T>()
-            .expect("lazy_group::scrape_ctx: cached sample type mismatch")
-    }
+struct ScrapeContext {
+    // Keyed by LazyGroup id. Values are type-erased single-thread samples.
+    samples: HashMap<LazyGroupId, Rc<dyn Any>>,
 }

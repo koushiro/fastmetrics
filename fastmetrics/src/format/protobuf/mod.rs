@@ -17,24 +17,16 @@ mod prometheus_data_model {
     include!(concat!(env!("OUT_DIR"), "/io.prometheus.client.rs"));
 }
 
-/// Encodes metrics from a registry into protobuf format with an explicit profile.
+/// Encodes metrics from a [`Registry`] into protobuf format with an explicit profile.
+///
+/// Grouped lazy metrics created via [`crate::metrics::lazy_group::LazyGroup`] automatically share
+/// a single cached sample for the duration of the encoding pass.
 pub fn encode(
     buffer: &mut impl prost::bytes::BufMut,
     registry: &Registry,
     profile: ProtobufProfile,
 ) -> Result<()> {
-    encode_with(buffer, registry, profile, crate::metrics::lazy_group::enter_scope)
-}
-
-/// Encodes metrics in protobuf format with explicit profile and scope hook.
-pub fn encode_with<G>(
-    buffer: &mut impl prost::bytes::BufMut,
-    registry: &Registry,
-    profile: ProtobufProfile,
-    enter_scope: impl FnOnce() -> G,
-) -> Result<()> {
-    let _guard = enter_scope();
-    match profile {
+    crate::metrics::lazy_group::with_scope(|| match profile {
         ProtobufProfile::Prometheus => encoder::encode(buffer, registry),
-    }
+    })
 }

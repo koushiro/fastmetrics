@@ -6,7 +6,7 @@
 // NOTE: This module is intentionally *not* user-facing. Users should only interact with `LazyGroup`
 // and `LazyGauge`/`LazyCounter`.
 
-use std::{marker::PhantomData, sync::Arc, time::Duration};
+use std::{marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 
 use super::scrape_ctx;
 use crate::metrics::{
@@ -68,14 +68,19 @@ where
 {
     #[inline]
     fn load(&self) -> N {
-        if let Some(r) = scrape_ctx::with_current(|ctx| {
-            let sample = ctx.get_or_init::<S>(self.group.id, || (self.group.sample.as_ref())());
-            (self.map)(sample)
-        }) {
-            r
-        } else {
+        if !scrape_ctx::is_active() {
             let sample = (self.group.sample.as_ref())();
-            (self.map)(&sample)
+            return (self.map)(&sample);
         }
+
+        if let Some(cached) = scrape_ctx::get::<S>(self.group.id) {
+            return (self.map)(&cached);
+        }
+
+        // Execute user sampler outside any TLS `RefCell` borrow so re-entrant
+        // `LazyGroup` fetches or nested scrapes cannot trigger `BorrowMutError`.
+        let sample = Rc::new((self.group.sample.as_ref())());
+        let sample = scrape_ctx::insert_if_absent(self.group.id, sample);
+        (self.map)(&sample)
     }
 }

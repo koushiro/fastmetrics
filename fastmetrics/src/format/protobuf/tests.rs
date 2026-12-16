@@ -9,7 +9,7 @@ use std::{
 use prost::Message as _;
 use prost_types::Timestamp;
 
-use super::{ProtobufProfile, encode, encode_with, prometheus_data_model as proto};
+use super::{ProtobufProfile, encode, prometheus_data_model as proto};
 use crate::{
     encoder::{self, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar},
     error::{Error, Result},
@@ -548,22 +548,28 @@ fn encoding_samples_lazy_groups_once_per_scrape() {
 }
 
 #[test]
-fn explicit_scope_is_dropped_after_collection_error() {
-    let state = AtomicUsize::new(0);
-    struct Guard<'a>(&'a AtomicUsize);
-    impl Drop for Guard<'_> {
-        fn drop(&mut self) {
-            self.0.store(2, Ordering::Relaxed);
-        }
-    }
-    let mut registry = Registry::default();
-    registry.register("failure", "Failure", FailingMetric).unwrap();
-    let result = encode_with(&mut Vec::new(), &registry, ProtobufProfile::Prometheus, || {
-        state.store(1, Ordering::Relaxed);
-        Guard(&state)
+fn lazy_group_scope_is_dropped_after_collection_error() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let group = LazyGroup::new({
+        let calls = calls.clone();
+        move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
     });
+
+    let mut failing = Registry::default();
+    failing.register("a_first", "First", group.counter(|v| *v)).unwrap();
+    failing.register("z_failure", "Failure", FailingMetric).unwrap();
+    let result = encode(&mut Vec::new(), &failing, ProtobufProfile::Prometheus);
     assert!(result.is_err());
-    assert_eq!(state.load(Ordering::Relaxed), 2);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+
+    // Subsequent encode must get a fresh sample, proving the failed encode exited its scope.
+    let mut healthy = Registry::default();
+    healthy.register("first", "First", group.counter(|v| *v)).unwrap();
+    let mut output = Vec::new();
+    encode(&mut output, &healthy, ProtobufProfile::Prometheus).unwrap();
+    let families = decode_all(&output);
+    assert_eq!(families[0].metric[0].counter.as_ref().unwrap().value(), 2.0);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
 }
 
 #[test]
