@@ -37,16 +37,13 @@ mod source;
 
 use self::id::LazyGroupId;
 
-/// Enters a scrape scope on the current thread and returns a guard.
+/// Runs `f` inside a crate-internal scrape scope on the current thread.
 ///
-/// While the guard is alive, grouped lazy metrics derived from [`LazyGroup`] can share a single
-/// cached sample within the current scrape.
-///
-/// This function is intended for advanced integrations that need to pass an explicit scope hook to
-/// encoders (e.g. [`crate::format::text::encode_with`]).
+/// While inside `f`, grouped lazy metrics derived from [`LazyGroup`] share a single cached sample
+/// per scrape.
 #[inline]
-pub fn enter_scope() -> impl Drop {
-    scrape_ctx::enter()
+pub(crate) fn with_scope<R>(f: impl FnOnce() -> R) -> R {
+    scrape_ctx::with_scope(f)
 }
 
 /// A group of lazily-evaluated metrics sharing a single sample per scrape.
@@ -124,5 +121,130 @@ where
         N: GaugeValue + 'static,
     {
         source::gauge_from_group(self.clone(), map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        panic::{AssertUnwindSafe, catch_unwind},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    use super::*;
+
+    #[test]
+    fn test_samples_once_per_scope_and_falls_back_outside_scope() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let group = LazyGroup::new({
+            let calls = Arc::clone(&calls);
+            move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
+        });
+        let a = group.counter(|v| *v);
+        let b = group.gauge(|v| *v as i64);
+
+        // Outside scope: every fetch samples independently
+        assert_eq!(a.fetch(), 1);
+        assert_eq!(b.fetch(), 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+
+        // Inside scope: shared single sample
+        with_scope(|| {
+            assert_eq!(a.fetch(), 3);
+            assert_eq!(b.fetch(), 3);
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+
+        // Next scope: fresh sample
+        with_scope(|| {
+            assert_eq!(a.fetch(), 4);
+            assert_eq!(b.fetch(), 4);
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
+    fn test_reentrant_sample_and_map_do_not_panic() {
+        let inner_calls = Arc::new(AtomicUsize::new(0));
+        let inner = LazyGroup::new({
+            let inner_calls = Arc::clone(&inner_calls);
+            move || inner_calls.fetch_add(1, Ordering::Relaxed) as u64 + 10
+        });
+        let inner_metric = inner.counter(|v| *v);
+
+        let outer_calls = Arc::new(AtomicUsize::new(0));
+        let outer = LazyGroup::new({
+            let outer_calls = Arc::clone(&outer_calls);
+            let inner_metric = inner_metric.clone();
+            move || {
+                outer_calls.fetch_add(1, Ordering::Relaxed);
+                inner_metric.fetch() * 2
+            }
+        });
+
+        let outer_a = outer.counter(|v| *v);
+        let outer_b = outer.gauge({
+            let inner_metric = inner_metric.clone();
+            move |v| (*v + inner_metric.fetch()) as i64
+        });
+
+        with_scope(|| {
+            assert_eq!(outer_a.fetch(), 20);
+            assert_eq!(outer_b.fetch(), 30);
+            assert_eq!(inner_metric.fetch(), 10);
+        });
+
+        assert_eq!(inner_calls.load(Ordering::Relaxed), 1);
+        assert_eq!(outer_calls.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn test_nested_scopes_are_isolated() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let group = LazyGroup::new({
+            let calls = Arc::clone(&calls);
+            move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
+        });
+        let metric = group.counter(|v| *v);
+
+        with_scope(|| {
+            assert_eq!(metric.fetch(), 1);
+            with_scope(|| {
+                assert_eq!(metric.fetch(), 2);
+                assert_eq!(metric.fetch(), 2);
+            });
+            // Outer scope cache is preserved after inner scope exits
+            assert_eq!(metric.fetch(), 1);
+        });
+
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn test_panic_inside_scope_cleans_up_tls_stack() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let group = LazyGroup::new({
+            let calls = Arc::clone(&calls);
+            move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
+        });
+        let metric = group.counter(|v| *v);
+
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            with_scope(|| {
+                assert_eq!(metric.fetch(), 1);
+                panic!("simulated failure");
+            });
+        }));
+        assert!(panicked.is_err());
+
+        // TLS stack must be clean; next scope gets a fresh sample
+        assert!(!scrape_ctx::is_active());
+        with_scope(|| {
+            assert_eq!(metric.fetch(), 2);
+        });
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
     }
 }

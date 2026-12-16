@@ -9,9 +9,8 @@
 //!
 //! ## Text format
 //!
-//! The [`text`] module exposes the API:
+//! The [`text`] module exposes:
 //! - `encode(buffer, registry, profile)`
-//! - `encode_with(buffer, registry, profile, enter_scope)`.
 //!
 //! Text profiles:
 //! - `PrometheusV0_0_4`: [Prometheus text format]
@@ -23,9 +22,8 @@
 //!
 //! Protobuf support is provided by [`protobuf`] with feature `protobuf`.
 //!
-//! The [`protobuf`] module exposes the API:
+//! The [`protobuf`] module exposes:
 //! - `encode(buffer, registry, profile)`
-//! - `encode_with(buffer, registry, profile, enter_scope)`
 //!
 //! The backend supports `ProtobufProfile::Prometheus`, which encodes a length-delimited
 //! `io.prometheus.client.MetricFamily` stream:
