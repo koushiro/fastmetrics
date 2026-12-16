@@ -148,7 +148,8 @@ fn sample(system: &mut System, pid: Pid) -> ProcessSample {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,
-        ProcessRefreshKind::everything(),
+        // Refresh only fields exposed by `ProcessMetrics`, skipping disk/GPU/cmd/env/exe/user reads.
+        ProcessRefreshKind::nothing().with_cpu().with_memory().with_tasks(),
     );
 
     let Some(process) = system.process(pid) else {
