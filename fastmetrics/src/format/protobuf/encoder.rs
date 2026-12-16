@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{prometheus_data_model, wire};
+use super::wire;
 use crate::{
     encoder::{
         self, CounterValue, EncodeLabelSet, EncodeLabelValue, EncodeMetric,
@@ -10,6 +10,87 @@ use crate::{
     raw::{MetricType, bucket::Bucket, quantile::Quantile},
     registry::{RegisteredMetric, Registry},
 };
+
+/// Protobuf field numbers matching Prometheus's `io.prometheus.client` schema.
+mod tag {
+    pub mod family {
+        pub const NAME: u32 = 1;
+        pub const HELP: u32 = 2;
+        pub const TYPE: u32 = 3;
+        pub const METRIC: u32 = 4;
+        pub const UNIT: u32 = 5;
+    }
+
+    pub mod metric {
+        pub const LABEL: u32 = 1;
+        pub const GAUGE: u32 = 2;
+        pub const COUNTER: u32 = 3;
+        pub const SUMMARY: u32 = 4;
+        pub const UNTYPED: u32 = 5;
+        pub const TIMESTAMP_MS: u32 = 6;
+        pub const HISTOGRAM: u32 = 7;
+    }
+
+    pub mod label_pair {
+        pub const NAME: u32 = 1;
+        pub const VALUE: u32 = 2;
+    }
+
+    pub mod scalar {
+        pub const VALUE: u32 = 1;
+    }
+
+    pub mod counter {
+        pub const VALUE: u32 = 1;
+        pub const EXEMPLAR: u32 = 2;
+        pub const CREATED_TIMESTAMP: u32 = 3;
+    }
+
+    pub mod histogram {
+        pub const SAMPLE_COUNT: u32 = 1;
+        pub const SAMPLE_SUM: u32 = 2;
+        pub const BUCKET: u32 = 3;
+        pub const CREATED_TIMESTAMP: u32 = 15;
+    }
+
+    pub mod bucket {
+        pub const CUMULATIVE_COUNT: u32 = 1;
+        pub const UPPER_BOUND: u32 = 2;
+        pub const EXEMPLAR: u32 = 3;
+    }
+
+    pub mod summary {
+        pub const SAMPLE_COUNT: u32 = 1;
+        pub const SAMPLE_SUM: u32 = 2;
+        pub const QUANTILE: u32 = 3;
+        pub const CREATED_TIMESTAMP: u32 = 4;
+    }
+
+    pub mod quantile {
+        pub const QUANTILE: u32 = 1;
+        pub const VALUE: u32 = 2;
+    }
+
+    pub mod exemplar {
+        pub const LABEL: u32 = 1;
+        pub const VALUE: u32 = 2;
+        pub const TIMESTAMP: u32 = 3;
+    }
+}
+
+/// Maps a [`MetricType`] to the `io.prometheus.client.MetricType` enum wire value.
+const fn metric_type_id(metric_type: MetricType) -> i32 {
+    match metric_type {
+        MetricType::Counter => 0,        // COUNTER
+        MetricType::Gauge => 1,          // GAUGE
+        MetricType::StateSet => 1,       // GAUGE
+        MetricType::Info => 1,           // GAUGE
+        MetricType::Summary => 2,        // SUMMARY
+        MetricType::Unknown => 3,        // UNTYPED
+        MetricType::Histogram => 4,      // HISTOGRAM
+        MetricType::GaugeHistogram => 5, // GAUGE_HISTOGRAM
+    }
+}
 
 #[derive(Default)]
 struct Encoder {
@@ -59,19 +140,24 @@ impl Encoder {
         };
 
         self.family.clear();
-        wire::string(&mut self.family, 1, name);
-        wire::string(&mut self.family, 2, metadata.help());
+        wire::string(&mut self.family, tag::family::NAME, name);
+        wire::string(&mut self.family, tag::family::HELP, metadata.help());
         wire::enumeration(
             &mut self.family,
-            3,
-            prometheus_data_model::MetricType::from(metadata.metric_type()) as i32,
+            tag::family::TYPE,
+            metric_type_id(metadata.metric_type()),
         );
         if let Some(unit) = metadata.unit() {
-            wire::string(&mut self.family, 5, unit.as_str());
+            wire::string(&mut self.family, tag::family::UNIT, unit.as_str());
         }
 
-        self.scratch.labels.bytes.clear();
-        entry.const_labels.as_ref().encode(&mut self.scratch.labels)?;
+        self.scratch.labels.clear();
+        let mut label_writer = LabelWriter::new(
+            &mut self.scratch.labels,
+            tag::metric::LABEL,
+            &mut self.scratch.label_value,
+        );
+        entry.const_labels.as_ref().encode(&mut label_writer)?;
         metric.encode(&mut MetricEncoder {
             family: &mut self.family,
             scratch: &mut self.scratch,
@@ -85,10 +171,16 @@ impl Encoder {
 
 #[derive(Default)]
 struct Scratch {
+    /// Encoded payload for the current Metric value submessage (Counter/Histogram/Summary).
     value: Vec<u8>,
-    bucket: Vec<u8>,
-    labels: Labels,
-    exemplar: Exemplar,
+    /// Encoded payload for a repeated child submessage (Histogram Bucket or Summary Quantile).
+    item: Vec<u8>,
+    /// Pre-encoded `Metric.label` fields for the active const + family + per-metric labels.
+    labels: Vec<u8>,
+    /// Encoded payload for the current `Exemplar` submessage.
+    exemplar: Vec<u8>,
+    /// Reusable text buffer for formatting a single label value before length-prefixing.
+    label_value: String,
 }
 
 struct MetricEncoder<'a> {
@@ -99,8 +191,8 @@ struct MetricEncoder<'a> {
 
 impl MetricEncoder<'_> {
     fn scalar(&mut self, tag: u32, value: f64, timestamp: Option<Duration>) {
-        self.emit_direct(tag, timestamp, wire::double_len(1), |buffer| {
-            wire::double(buffer, 1, value)
+        self.emit_direct(tag, timestamp, wire::double_len(tag::scalar::VALUE), |buffer| {
+            wire::double(buffer, tag::scalar::VALUE, value);
         });
     }
 
@@ -113,7 +205,7 @@ impl MetricEncoder<'_> {
     ) {
         write_metric(
             self.family,
-            &self.scratch.labels.bytes,
+            &self.scratch.labels,
             timestamp.map(timestamp_millis),
             tag,
             value_len,
@@ -124,12 +216,105 @@ impl MetricEncoder<'_> {
     fn emit(&mut self, tag: u32, timestamp: Option<Duration>) {
         write_metric(
             self.family,
-            &self.scratch.labels.bytes,
+            &self.scratch.labels,
             timestamp.map(timestamp_millis),
             tag,
             self.scratch.value.len(),
             |buffer| buffer.extend_from_slice(&self.scratch.value),
         );
+    }
+
+    fn with_extra_label<R>(
+        &mut self,
+        name: &str,
+        value: &str,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let len = self.scratch.labels.len();
+        append_label(&mut self.scratch.labels, tag::metric::LABEL, name, value);
+        let result = f(self);
+        self.scratch.labels.truncate(len);
+        result
+    }
+
+    fn with_extra_labels<R>(
+        &mut self,
+        label_set: &dyn EncodeLabelSet,
+        f: impl FnOnce(&mut Self) -> Result<R>,
+    ) -> Result<R> {
+        let len = self.scratch.labels.len();
+        let mut writer = LabelWriter::new(
+            &mut self.scratch.labels,
+            tag::metric::LABEL,
+            &mut self.scratch.label_value,
+        );
+        let result = label_set.encode(&mut writer).and_then(|()| f(self));
+        self.scratch.labels.truncate(len);
+        result
+    }
+
+    fn encode_histogram_direct(
+        &mut self,
+        buckets: &[Bucket],
+        count: u64,
+        sum: f64,
+        timestamp: Option<Duration>,
+    ) {
+        let mut len = wire::uint64_len(tag::histogram::SAMPLE_COUNT, count)
+            + wire::double_len(tag::histogram::SAMPLE_SUM);
+        let mut cumulative = 0_u64;
+        // Both passes use the same snapshot without collecting the metric again.
+        for bucket in buckets {
+            cumulative = cumulative.saturating_add(bucket.count());
+            let bucket_len = wire::uint64_len(tag::bucket::CUMULATIVE_COUNT, cumulative)
+                + wire::double_len(tag::bucket::UPPER_BOUND);
+            len += wire::message_len(tag::histogram::BUCKET, bucket_len);
+        }
+        self.emit_direct(tag::metric::HISTOGRAM, timestamp, len, |buffer| {
+            wire::uint64(buffer, tag::histogram::SAMPLE_COUNT, count);
+            wire::double(buffer, tag::histogram::SAMPLE_SUM, sum);
+            let mut cumulative = 0_u64;
+            for bucket in buckets {
+                cumulative = cumulative.saturating_add(bucket.count());
+                let bucket_len = wire::uint64_len(tag::bucket::CUMULATIVE_COUNT, cumulative)
+                    + wire::double_len(tag::bucket::UPPER_BOUND);
+                wire::message_header(buffer, tag::histogram::BUCKET, bucket_len);
+                wire::uint64(buffer, tag::bucket::CUMULATIVE_COUNT, cumulative);
+                wire::double(buffer, tag::bucket::UPPER_BOUND, bucket.upper_bound());
+            }
+        });
+    }
+
+    fn encode_histogram_buffered(
+        &mut self,
+        buckets: &[Bucket],
+        exemplars: Option<&[Option<MetricExemplar<'_>>]>,
+        count: u64,
+        sum: f64,
+        created: Option<Duration>,
+        timestamp: Option<Duration>,
+    ) -> Result<()> {
+        let Scratch { value, item, exemplar: exemplar_buf, label_value, .. } = &mut self.scratch;
+        value.clear();
+        wire::uint64(value, tag::histogram::SAMPLE_COUNT, count);
+        wire::double(value, tag::histogram::SAMPLE_SUM, sum);
+        let mut cumulative_count = 0_u64;
+        for (idx, source) in buckets.iter().enumerate() {
+            cumulative_count = cumulative_count.saturating_add(source.count());
+            item.clear();
+            wire::uint64(item, tag::bucket::CUMULATIVE_COUNT, cumulative_count);
+            wire::double(item, tag::bucket::UPPER_BOUND, source.upper_bound());
+            if let Some(source) = exemplars.and_then(|exemplars| exemplars[idx]) {
+                encode_exemplar(exemplar_buf, label_value, source)?;
+                wire::message(item, tag::bucket::EXEMPLAR, exemplar_buf);
+            }
+            wire::message(value, tag::histogram::BUCKET, item);
+        }
+        if let Some(created) = created {
+            wire::timestamp(value, tag::histogram::CREATED_TIMESTAMP, created);
+        }
+        self.emit(tag::metric::HISTOGRAM, timestamp);
+        Ok(())
     }
 }
 
@@ -141,25 +326,26 @@ fn write_metric(
     value_len: usize,
     encode: impl FnOnce(&mut Vec<u8>),
 ) {
-    let timestamp_len = timestamp.map_or(0, |value| wire::uint64_len(6, value as u64));
+    let timestamp_len =
+        timestamp.map_or(0, |value| wire::int64_len(tag::metric::TIMESTAMP_MS, value));
     let metric_len = labels.len() + wire::message_len(tag, value_len) + timestamp_len;
-    wire::message_header(family, 4, metric_len);
+    wire::message_header(family, tag::family::METRIC, metric_len);
     family.extend_from_slice(labels);
     wire::message_header(family, tag, value_len);
     encode(family);
     if let Some(timestamp) = timestamp {
-        wire::int64(family, 6, timestamp);
+        wire::int64(family, tag::metric::TIMESTAMP_MS, timestamp);
     }
 }
 
 impl encoder::MetricEncoder for MetricEncoder<'_> {
     fn encode_unknown(&mut self, value: UnknownValue, timestamp: Option<Duration>) -> Result<()> {
-        self.scalar(5, value.as_f64(), timestamp);
+        self.scalar(tag::metric::UNTYPED, value.as_f64(), timestamp);
         Ok(())
     }
 
     fn encode_gauge(&mut self, value: GaugeValue, timestamp: Option<Duration>) -> Result<()> {
-        self.scalar(2, value.as_f64(), timestamp);
+        self.scalar(tag::metric::GAUGE, value.as_f64(), timestamp);
         Ok(())
     }
 
@@ -172,19 +358,20 @@ impl encoder::MetricEncoder for MetricEncoder<'_> {
     ) -> Result<()> {
         let total = total.as_f64();
         if exemplar.is_none() && created.is_none() {
-            self.scalar(3, total, timestamp);
+            self.scalar(tag::metric::COUNTER, total, timestamp);
             return Ok(());
         }
-        self.scratch.value.clear();
-        wire::double(&mut self.scratch.value, 1, total);
+        let Scratch { value, exemplar: exemplar_buf, label_value, .. } = &mut self.scratch;
+        value.clear();
+        wire::double(value, tag::counter::VALUE, total);
         if let Some(exemplar) = exemplar {
-            self.scratch.exemplar.encode(exemplar)?;
-            wire::message(&mut self.scratch.value, 2, &self.scratch.exemplar.bytes);
+            encode_exemplar(exemplar_buf, label_value, exemplar)?;
+            wire::message(value, tag::counter::EXEMPLAR, exemplar_buf);
         }
         if let Some(created) = created {
-            wire::timestamp(&mut self.scratch.value, 3, created);
+            wire::timestamp(value, tag::counter::CREATED_TIMESTAMP, created);
         }
-        self.emit(3, timestamp);
+        self.emit(tag::metric::COUNTER, timestamp);
         Ok(())
     }
 
@@ -193,11 +380,11 @@ impl encoder::MetricEncoder for MetricEncoder<'_> {
         states: &[(&str, bool)],
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        let len = self.scratch.labels.bytes.len();
+        let label_name = self.state_label_name;
         for &(state, enabled) in states {
-            self.scratch.labels.append(self.state_label_name, state);
-            self.scalar(2, if enabled { 1.0 } else { 0.0 }, timestamp);
-            self.scratch.labels.bytes.truncate(len);
+            self.with_extra_label(label_name, state, |encoder| {
+                encoder.scalar(tag::metric::GAUGE, if enabled { 1.0 } else { 0.0 }, timestamp);
+            });
         }
         Ok(())
     }
@@ -207,13 +394,10 @@ impl encoder::MetricEncoder for MetricEncoder<'_> {
         label_set: &dyn EncodeLabelSet,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        let len = self.scratch.labels.bytes.len();
-        let result = label_set.encode(&mut self.scratch.labels);
-        if result.is_ok() {
-            self.scalar(2, 1.0, timestamp);
-        }
-        self.scratch.labels.bytes.truncate(len);
-        result
+        self.with_extra_labels(label_set, |encoder| {
+            encoder.scalar(tag::metric::GAUGE, 1.0, timestamp);
+            Ok(())
+        })
     }
 
     fn encode_histogram(
@@ -233,49 +417,10 @@ impl encoder::MetricEncoder for MetricEncoder<'_> {
                 .with_context("exemplars", exemplars.len()));
         }
         if exemplars.is_none() && created.is_none() {
-            let mut len = wire::uint64_len(1, count) + wire::double_len(2);
-            let mut cumulative = 0_u64;
-            // Both passes use the same snapshot without collecting the metric again.
-            for bucket in buckets {
-                cumulative = cumulative.saturating_add(bucket.count());
-                let bucket_len = wire::uint64_len(1, cumulative) + wire::double_len(2);
-                len += wire::message_len(3, bucket_len);
-            }
-            self.emit_direct(7, timestamp, len, |buffer| {
-                wire::uint64(buffer, 1, count);
-                wire::double(buffer, 2, sum);
-                let mut cumulative = 0_u64;
-                for bucket in buckets {
-                    cumulative = cumulative.saturating_add(bucket.count());
-                    let bucket_len = wire::uint64_len(1, cumulative) + wire::double_len(2);
-                    wire::message_header(buffer, 3, bucket_len);
-                    wire::uint64(buffer, 1, cumulative);
-                    wire::double(buffer, 2, bucket.upper_bound());
-                }
-            });
+            self.encode_histogram_direct(buckets, count, sum, timestamp);
             return Ok(());
         }
-        let Scratch { value, bucket, exemplar, .. } = &mut self.scratch;
-        value.clear();
-        wire::uint64(value, 1, count);
-        wire::double(value, 2, sum);
-        let mut cumulative_count = 0_u64;
-        for (idx, source) in buckets.iter().enumerate() {
-            cumulative_count = cumulative_count.saturating_add(source.count());
-            bucket.clear();
-            wire::uint64(bucket, 1, cumulative_count);
-            wire::double(bucket, 2, source.upper_bound());
-            if let Some(source) = exemplars.and_then(|exemplars| exemplars[idx]) {
-                exemplar.encode(source)?;
-                wire::message(bucket, 3, &exemplar.bytes);
-            }
-            wire::message(value, 3, bucket);
-        }
-        if let Some(created) = created {
-            wire::timestamp(value, 15, created);
-        }
-        self.emit(7, timestamp);
-        Ok(())
+        self.encode_histogram_buffered(buckets, exemplars, count, sum, created, timestamp)
     }
 
     fn encode_gauge_histogram(
@@ -297,34 +442,25 @@ impl encoder::MetricEncoder for MetricEncoder<'_> {
         created: Option<Duration>,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        let Scratch { value, bucket, .. } = &mut self.scratch;
+        let Scratch { value, item, .. } = &mut self.scratch;
         value.clear();
-        wire::uint64(value, 1, count);
-        wire::double(value, 2, sum);
+        wire::uint64(value, tag::summary::SAMPLE_COUNT, count);
+        wire::double(value, tag::summary::SAMPLE_SUM, sum);
         for quantile in quantiles {
-            bucket.clear();
-            wire::double(bucket, 1, quantile.quantile());
-            wire::double(bucket, 2, quantile.value());
-            wire::message(value, 3, bucket);
+            item.clear();
+            wire::double(item, tag::quantile::QUANTILE, quantile.quantile());
+            wire::double(item, tag::quantile::VALUE, quantile.value());
+            wire::message(value, tag::summary::QUANTILE, item);
         }
         if let Some(created) = created {
-            wire::timestamp(value, 4, created);
+            wire::timestamp(value, tag::summary::CREATED_TIMESTAMP, created);
         }
-        self.emit(4, timestamp);
+        self.emit(tag::metric::SUMMARY, timestamp);
         Ok(())
     }
 
     fn encode(&mut self, label_set: &dyn EncodeLabelSet, metric: &dyn EncodeMetric) -> Result<()> {
-        let len = self.scratch.labels.bytes.len();
-        let result = label_set.encode(&mut self.scratch.labels).and_then(|()| {
-            metric.encode(&mut MetricEncoder {
-                family: self.family,
-                scratch: self.scratch,
-                state_label_name: self.state_label_name,
-            })
-        });
-        self.scratch.labels.bytes.truncate(len);
-        result
+        self.with_extra_labels(label_set, |encoder| metric.encode(encoder))
     }
 }
 
@@ -334,33 +470,49 @@ fn timestamp_millis(duration: Duration) -> i64 {
     if millis > i64::MAX as u128 { i64::MAX } else { millis as i64 }
 }
 
-#[derive(Default)]
-struct Labels {
-    bytes: Vec<u8>,
-    value_buf: String,
+fn encode_exemplar(
+    bytes: &mut Vec<u8>,
+    label_value: &mut String,
+    exemplar: MetricExemplar<'_>,
+) -> Result<()> {
+    bytes.clear();
+    let mut writer = LabelWriter::new(bytes, tag::exemplar::LABEL, label_value);
+    exemplar.labels().encode(&mut writer)?;
+    wire::double(bytes, tag::exemplar::VALUE, exemplar.value());
+    if let Some(timestamp) = exemplar.timestamp() {
+        wire::timestamp(bytes, tag::exemplar::TIMESTAMP, timestamp);
+    }
+    Ok(())
 }
 
-impl Labels {
-    fn append(&mut self, name: &str, value: &str) {
-        append_label(&mut self.bytes, name, value);
+fn append_label(bytes: &mut Vec<u8>, field_tag: u32, name: &str, value: &str) {
+    let len = wire::message_len(tag::label_pair::NAME, name.len())
+        + wire::message_len(tag::label_pair::VALUE, value.len());
+    wire::message_header(bytes, field_tag, len);
+    wire::string(bytes, tag::label_pair::NAME, name);
+    wire::string(bytes, tag::label_pair::VALUE, value);
+}
+
+struct LabelWriter<'a> {
+    bytes: &'a mut Vec<u8>,
+    field_tag: u32,
+    value_buf: &'a mut String,
+}
+
+impl<'a> LabelWriter<'a> {
+    fn new(bytes: &'a mut Vec<u8>, field_tag: u32, value_buf: &'a mut String) -> Self {
+        Self { bytes, field_tag, value_buf }
     }
 }
 
-fn append_label(bytes: &mut Vec<u8>, name: &str, value: &str) {
-    let len = wire::message_len(1, name.len()) + wire::message_len(2, value.len());
-    wire::message_header(bytes, 1, len);
-    wire::string(bytes, 1, name);
-    wire::string(bytes, 2, value);
-}
-
-impl encoder::LabelSetEncoder for Labels {
+impl encoder::LabelSetEncoder for LabelWriter<'_> {
     fn encode(&mut self, name: &str, value: &dyn EncodeLabelValue) -> Result<()> {
         if value.skip_encoding() {
             return Ok(());
         }
         self.value_buf.clear();
-        value.encode(&mut LabelValueEncoder { buf: &mut self.value_buf })?;
-        append_label(&mut self.bytes, name, &self.value_buf);
+        value.encode(&mut LabelValueEncoder { buf: self.value_buf })?;
+        append_label(self.bytes, self.field_tag, name, self.value_buf);
         Ok(())
     }
 }
@@ -412,41 +564,5 @@ impl encoder::LabelValueEncoder for LabelValueEncoder<'_> {
 
     encode_float_value_impls! {
         f32, f64
-    }
-}
-
-#[derive(Default)]
-struct Exemplar {
-    bytes: Vec<u8>,
-    labels: Labels,
-}
-
-impl Exemplar {
-    fn encode(&mut self, exemplar: MetricExemplar<'_>) -> Result<()> {
-        self.bytes.clear();
-        self.labels.bytes.clear();
-
-        exemplar.labels().encode(&mut self.labels)?;
-        self.bytes.extend_from_slice(&self.labels.bytes);
-        wire::double(&mut self.bytes, 2, exemplar.value());
-        if let Some(timestamp) = exemplar.timestamp() {
-            wire::timestamp(&mut self.bytes, 3, timestamp);
-        }
-        Ok(())
-    }
-}
-
-impl From<MetricType> for prometheus_data_model::MetricType {
-    fn from(metric_type: MetricType) -> Self {
-        match metric_type {
-            MetricType::Unknown => prometheus_data_model::MetricType::Untyped,
-            MetricType::Gauge => prometheus_data_model::MetricType::Gauge,
-            MetricType::Counter => prometheus_data_model::MetricType::Counter,
-            MetricType::StateSet => prometheus_data_model::MetricType::Gauge,
-            MetricType::Info => prometheus_data_model::MetricType::Gauge,
-            MetricType::Histogram => prometheus_data_model::MetricType::Histogram,
-            MetricType::GaugeHistogram => prometheus_data_model::MetricType::GaugeHistogram,
-            MetricType::Summary => prometheus_data_model::MetricType::Summary,
-        }
     }
 }

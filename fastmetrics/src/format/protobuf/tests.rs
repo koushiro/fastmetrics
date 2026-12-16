@@ -7,9 +7,9 @@ use std::{
 };
 
 use prost::Message as _;
-use prost_types::Timestamp;
 
-use super::{ProtobufProfile, encode, prometheus_data_model as proto};
+use self::proto::Timestamp;
+use super::{ProtobufProfile, encode};
 use crate::{
     encoder::{self, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar},
     error::{Error, Result},
@@ -17,6 +17,146 @@ use crate::{
     raw::{MetricLabelSet, MetricType, TypedMetric, bucket::Bucket, quantile::Quantile},
     registry::{Registry, Unit},
 };
+
+/// Test-only prost message definitions matching Prometheus's `io.prometheus.client` schema.
+mod proto {
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(super) struct Timestamp {
+        #[prost(int64, tag = "1")]
+        pub(super) seconds: i64,
+        #[prost(int32, tag = "2")]
+        pub(super) nanos: i32,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct LabelPair {
+        #[prost(string, optional, tag = "1")]
+        pub(super) name: Option<String>,
+        #[prost(string, optional, tag = "2")]
+        pub(super) value: Option<String>,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
+    #[repr(i32)]
+    pub(super) enum MetricType {
+        Counter = 0,
+        Gauge = 1,
+        Summary = 2,
+        Untyped = 3,
+        Histogram = 4,
+        GaugeHistogram = 5,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(super) struct Gauge {
+        #[prost(double, optional, tag = "1")]
+        pub(super) value: Option<f64>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct Counter {
+        #[prost(double, optional, tag = "1")]
+        pub(super) value: Option<f64>,
+        #[prost(message, optional, tag = "2")]
+        pub(super) exemplar: Option<Exemplar>,
+        #[prost(message, optional, tag = "3")]
+        pub(super) created_timestamp: Option<Timestamp>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(super) struct Quantile {
+        #[prost(double, optional, tag = "1")]
+        pub(super) quantile: Option<f64>,
+        #[prost(double, optional, tag = "2")]
+        pub(super) value: Option<f64>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct Summary {
+        #[prost(uint64, optional, tag = "1")]
+        pub(super) sample_count: Option<u64>,
+        #[prost(double, optional, tag = "2")]
+        pub(super) sample_sum: Option<f64>,
+        #[prost(message, repeated, tag = "3")]
+        pub(super) quantile: Vec<Quantile>,
+        #[prost(message, optional, tag = "4")]
+        pub(super) created_timestamp: Option<Timestamp>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    pub(super) struct Untyped {
+        #[prost(double, optional, tag = "1")]
+        pub(super) value: Option<f64>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct Histogram {
+        #[prost(uint64, optional, tag = "1")]
+        pub(super) sample_count: Option<u64>,
+        #[prost(double, optional, tag = "4")]
+        pub(super) sample_count_float: Option<f64>,
+        #[prost(double, optional, tag = "2")]
+        pub(super) sample_sum: Option<f64>,
+        #[prost(message, repeated, tag = "3")]
+        pub(super) bucket: Vec<Bucket>,
+        #[prost(message, optional, tag = "15")]
+        pub(super) created_timestamp: Option<Timestamp>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct Bucket {
+        #[prost(uint64, optional, tag = "1")]
+        pub(super) cumulative_count: Option<u64>,
+        #[prost(double, optional, tag = "4")]
+        pub(super) cumulative_count_float: Option<f64>,
+        #[prost(double, optional, tag = "2")]
+        pub(super) upper_bound: Option<f64>,
+        #[prost(message, optional, tag = "3")]
+        pub(super) exemplar: Option<Exemplar>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct Exemplar {
+        #[prost(message, repeated, tag = "1")]
+        pub(super) label: Vec<LabelPair>,
+        #[prost(double, optional, tag = "2")]
+        pub(super) value: Option<f64>,
+        #[prost(message, optional, tag = "3")]
+        pub(super) timestamp: Option<Timestamp>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct Metric {
+        #[prost(message, repeated, tag = "1")]
+        pub(super) label: Vec<LabelPair>,
+        #[prost(message, optional, tag = "2")]
+        pub(super) gauge: Option<Gauge>,
+        #[prost(message, optional, tag = "3")]
+        pub(super) counter: Option<Counter>,
+        #[prost(message, optional, tag = "4")]
+        pub(super) summary: Option<Summary>,
+        #[prost(message, optional, tag = "5")]
+        pub(super) untyped: Option<Untyped>,
+        #[prost(int64, optional, tag = "6")]
+        pub(super) timestamp_ms: Option<i64>,
+        #[prost(message, optional, tag = "7")]
+        pub(super) histogram: Option<Histogram>,
+    }
+
+    #[derive(Clone, PartialEq, prost::Message)]
+    pub(super) struct MetricFamily {
+        #[prost(string, optional, tag = "1")]
+        pub(super) name: Option<String>,
+        #[prost(string, optional, tag = "2")]
+        pub(super) help: Option<String>,
+        #[prost(enumeration = "MetricType", optional, tag = "3")]
+        pub(super) r#type: Option<i32>,
+        #[prost(message, repeated, tag = "4")]
+        pub(super) metric: Vec<Metric>,
+        #[prost(string, optional, tag = "5")]
+        pub(super) unit: Option<String>,
+    }
+}
 
 fn decode_all(mut output: &[u8]) -> Vec<proto::MetricFamily> {
     let mut families = Vec::new();
