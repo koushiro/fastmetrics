@@ -5,7 +5,8 @@
 //! See [`Family`] for more details.
 
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    borrow::Borrow,
+    collections::HashMap,
     fmt::{self, Debug},
     hash::{BuildHasher, Hash},
     sync::Arc,
@@ -88,11 +89,16 @@ cfg_if::cfg_if! {
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone)]
 pub struct Family<LS, M, S = RandomState> {
     // label set => metric points
     metrics: Arc<RwLock<HashMap<LS, M, S>>>,
     metric_factory: Arc<MetricFactory<LS, M>>,
+}
+
+impl<LS, M, S> Clone for Family<LS, M, S> {
+    fn clone(&self) -> Self {
+        Self { metrics: self.metrics.clone(), metric_factory: self.metric_factory.clone() }
+    }
 }
 
 impl<LS, M, S> Debug for Family<LS, M, S>
@@ -101,7 +107,7 @@ where
     M: Debug,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MetricFamily").field("metrics", &self.metrics).finish()
+        f.debug_struct("Family").field("metrics", &self.metrics).finish()
     }
 }
 
@@ -239,7 +245,20 @@ impl<LS, M, S> Family<LS, M, S> {
         }
     }
 
+    /// Returns the number of labeled metrics currently stored in this family.
+    pub fn len(&self) -> usize {
+        self.read().len()
+    }
+
+    /// Returns `true` if this family currently contains no labeled metrics.
+    pub fn is_empty(&self) -> bool {
+        self.read().is_empty()
+    }
+
     /// Gets a reference to the metric with the specified labels and applies a function to it.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`] (for example, passing `&[(&str, &str)]` when
+    /// `LS` is `Vec<(&str, &str)>`) to avoid allocating owned label sets on lookup.
     ///
     /// # Parameters
     ///
@@ -300,9 +319,10 @@ impl<LS, M, S> Family<LS, M, S> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn with<R, F>(&self, labels: &LS, func: F) -> Option<R>
+    pub fn with<Q, R, F>(&self, labels: &Q, func: F) -> Option<R>
     where
-        LS: Eq + Hash,
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash,
         F: FnOnce(&M) -> R,
         S: BuildHasher,
     {
@@ -312,6 +332,9 @@ impl<LS, M, S> Family<LS, M, S> {
 
     /// Gets a reference to an existing metric or creates a new one using this family's metric
     /// factory if it doesn't exist, then applies a function to it.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`] and [`ToOwned`] so lookups on existing entries
+    /// do not allocate; `to_owned()` is only called when inserting a new label set.
     ///
     /// This method will:
     /// 1. Check if a metric exists for the given labels
@@ -326,8 +349,8 @@ impl<LS, M, S> Family<LS, M, S> {
     ///
     /// # Returns
     ///
-    /// Returns `Some(R)` where R is the return value of `func` after applying it to
-    /// either the existing or newly created metric.
+    /// Returns the value `R` produced by `func` after applying it to either the existing or newly
+    /// created metric.
     ///
     /// # Example
     ///
@@ -373,47 +396,53 @@ impl<LS, M, S> Family<LS, M, S> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn with_or_new<R, F>(&self, labels: &LS, func: F) -> R
+    pub fn with_or_new<Q, R, F>(&self, labels: &Q, func: F) -> R
     where
-        LS: Clone + Eq + Hash,
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash + ToOwned<Owned = LS>,
         F: FnOnce(&M) -> R,
         S: BuildHasher,
     {
-        let read_guard = self.read();
-        if let Some(metric) = read_guard.get(labels) {
-            return func(metric);
-        }
-        drop(read_guard);
-
-        // Previously we constructed new metrics while holding the write lock, e.g.:
-        // let mut write_guard = self.write();
-        // let metric =
-        // write_guard.entry(labels.clone()).or_insert((self.metric_factory)(labels));
-        // func(metric)
-
-        // That approach kept potentially expensive constructors inside the critical section,
-        // blocking readers and other writers. We now stage the value in `new_metric` so heavy
-        // work happens outside the lock and we can reuse the constructed metric if another
-        // thread races to insert the same labels.
-        let mut new_metric = None;
-        loop {
-            // Acquire the write lock only for entry inspection/insertion; construction happens
-            // after dropping it.
-            let mut write_guard = self.write();
-            match write_guard.entry(labels.clone()) {
-                Entry::Occupied(entry) => return func(entry.get()),
-                Entry::Vacant(entry) => {
-                    if let Some(metric) = new_metric.take() {
-                        return func(entry.insert(metric));
-                    } else {
-                        drop(write_guard);
-                        // Construct the metric outside the lock so expensive constructors cannot
-                        // stall other threads.
-                        new_metric = Some((self.metric_factory)(labels));
-                    }
-                },
+        {
+            let read_guard = self.read();
+            if let Some(metric) = read_guard.get(labels) {
+                return func(metric);
             }
         }
+
+        // Construct the owned label set and metric outside the write lock so expensive
+        // constructors cannot stall readers or other writers.
+        let owned_labels = labels.to_owned();
+        let new_metric = (self.metric_factory)(&owned_labels);
+
+        let mut write_guard = self.write();
+        let metric = write_guard.entry(owned_labels).or_insert(new_metric);
+        func(metric)
+    }
+
+    /// Removes the metric for the specified labels from this family, returning it if it existed.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`].
+    pub fn remove<Q>(&self, labels: &Q) -> Option<M>
+    where
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash,
+        S: BuildHasher,
+    {
+        self.write().remove(labels)
+    }
+
+    /// Retains only the labeled metrics for which the predicate returns `true`.
+    pub fn retain<F>(&self, mut f: F)
+    where
+        F: FnMut(&LS, &M) -> bool,
+    {
+        self.write().retain(|labels, metric| f(labels, metric));
+    }
+
+    /// Removes all labeled metrics from this family.
+    pub fn clear(&self) {
+        self.write().clear();
     }
 }
 
@@ -434,13 +463,15 @@ where
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
         let guard = self.read();
         for (labels, metric) in guard.iter() {
-            encoder.encode(labels, metric)?;
+            if !metric.is_empty() {
+                encoder.encode(labels, metric)?;
+            }
         }
         Ok(())
     }
 
     fn is_empty(&self) -> bool {
-        self.read().is_empty()
+        self.read().values().all(EncodeMetric::is_empty)
     }
 }
 
@@ -629,5 +660,132 @@ mod tests {
         assert_eq!(put_total, 12_404_u64);
 
         assert_eq!(family.with(&labels_get, |counter| counter.fetch()), Some(1_200_u64));
+    }
+
+    #[test]
+    fn test_family_lifecycle_methods() {
+        let family = Family::<Labels, Counter>::default();
+        assert!(family.is_empty());
+        assert_eq!(family.len(), 0);
+
+        let get_200 = Labels { method: Method::Get, status: 200, error: None };
+        let get_404 = Labels { method: Method::Get, status: 404, error: Some(true) };
+        let put_200 = Labels { method: Method::Put, status: 200, error: None };
+
+        family.with_or_new(&get_200, |c| c.inc_by(5));
+        family.with_or_new(&get_404, |c| c.inc_by(2));
+        family.with_or_new(&put_200, |c| c.inc_by(1));
+        assert!(!family.is_empty());
+        assert_eq!(family.len(), 3);
+
+        // remove returns the removed metric and drops it from the family
+        let removed = family.remove(&get_404).expect("entry should exist");
+        assert_eq!(removed.total(), 2);
+        assert!(family.remove(&get_404).is_none());
+        assert_eq!(family.len(), 2);
+        assert_eq!(family.with(&get_404, |c| c.total()), None);
+
+        // retain filters by labels and metric value
+        family.retain(|labels, counter| labels.method == Method::Get && counter.total() >= 5);
+        assert_eq!(family.len(), 1);
+        assert_eq!(family.with(&get_200, |c| c.total()), Some(5));
+        assert_eq!(family.with(&put_200, |c| c.total()), None);
+
+        // clear removes all remaining entries
+        family.clear();
+        assert!(family.is_empty());
+        assert_eq!(family.len(), 0);
+
+        // recreating a previously removed label starts fresh
+        family.with_or_new(&get_200, |c| c.inc());
+        assert_eq!(family.with(&get_200, |c| c.total()), Some(1));
+    }
+
+    #[test]
+    fn test_family_borrowed_key_lookup() {
+        type VecLabels = Vec<(&'static str, &'static str)>;
+
+        let family = Family::<VecLabels, Counter>::default();
+        let slice_key: &[(&'static str, &'static str)] = &[("method", "GET"), ("status", "200")];
+
+        assert_eq!(family.with(slice_key, |c| c.total()), None);
+        family.with_or_new(slice_key, |c| c.inc_by(3));
+        assert_eq!(family.with(slice_key, |c| c.total()), Some(3));
+
+        let removed = family.remove(slice_key).expect("borrowed remove should find entry");
+        assert_eq!(removed.total(), 3);
+        assert!(family.is_empty());
+    }
+
+    #[test]
+    fn test_family_with_empty_children_skips_orphan_header() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use crate::encoder::GaugeValue;
+
+        struct ConditionalGauge(Arc<AtomicBool>);
+
+        impl TypedMetric for ConditionalGauge {
+            const TYPE: MetricType = MetricType::Gauge;
+        }
+
+        impl MetricLabelSet for ConditionalGauge {
+            type LabelSet = ();
+        }
+
+        impl EncodeMetric for ConditionalGauge {
+            fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
+                encoder.encode_gauge(GaugeValue::I64(42), None)
+            }
+
+            fn is_empty(&self) -> bool {
+                self.0.load(Ordering::Relaxed)
+            }
+        }
+
+        let empty_flag_a = Arc::new(AtomicBool::new(true));
+        let empty_flag_b = Arc::new(AtomicBool::new(true));
+        let labels_a = Labels { method: Method::Get, status: 200, error: None };
+        let labels_b = Labels { method: Method::Put, status: 200, error: None };
+
+        let family = Family::<Labels, ConditionalGauge>::new_with_labels({
+            let a = Arc::clone(&empty_flag_a);
+            let b = Arc::clone(&empty_flag_b);
+            move |labels| match labels.method {
+                Method::Get => ConditionalGauge(Arc::clone(&a)),
+                Method::Put => ConditionalGauge(Arc::clone(&b)),
+            }
+        });
+        family.with_or_new(&labels_a, |_| {});
+        family.with_or_new(&labels_b, |_| {});
+
+        // Both entries exist in the map, yet all child metrics are empty.
+        assert_eq!(family.len(), 2);
+        assert!(!family.is_empty());
+        assert!(EncodeMetric::is_empty(&family));
+
+        // Encoding must not emit an orphan `# TYPE` / `# HELP` header.
+        check_text_encoding(
+            |registry| {
+                registry.register("cond_gauge", "Conditional gauge", family.clone()).unwrap();
+            },
+            |output| {
+                assert_eq!(output, "# EOF\n");
+            },
+        );
+
+        // Once one child becomes non-empty, only that child is encoded.
+        empty_flag_a.store(false, Ordering::Relaxed);
+        assert!(!EncodeMetric::is_empty(&family));
+        check_text_encoding(
+            |registry| {
+                registry.register("cond_gauge", "Conditional gauge", family.clone()).unwrap();
+            },
+            |output| {
+                assert!(output.contains("# TYPE cond_gauge gauge\n"));
+                assert!(output.contains(r#"cond_gauge{method="GET",status="200"} 42"#));
+                assert!(!output.contains(r#"method="PUT""#));
+            },
+        );
     }
 }
