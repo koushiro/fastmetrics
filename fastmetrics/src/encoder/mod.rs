@@ -108,7 +108,7 @@ pub trait EncodeMetric: Send + Sync {
     ///   is still represented with a `_count` of `0`, a `_sum` of `0`, and bucket counts of `0`.
     /// - `StateSet` and `Info` are never considered empty.
     /// - A `Summary` might be considered empty if it has not recorded any observations.
-    /// - A `Family` is empty if it contains no labeled metrics.
+    /// - A `Family` is empty if it contains no non-empty labeled metrics.
     ///
     /// By default, this method returns `false`, assuming a metric is not empty.
     fn is_empty(&self) -> bool {
