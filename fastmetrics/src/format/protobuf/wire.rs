@@ -33,6 +33,11 @@ pub(super) fn uint64_len(tag: u32, value: u64) -> usize {
 }
 
 #[inline]
+pub(super) fn int64_len(tag: u32, value: i64) -> usize {
+    encoding::int64::encoded_len(tag, &value)
+}
+
+#[inline]
 pub(super) fn double_len(tag: u32) -> usize {
     encoding::double::encoded_len(tag, &0.0)
 }
@@ -60,17 +65,32 @@ pub(super) fn delimited(buffer: &mut Vec<u8>, payload: &[u8]) {
     buffer.extend_from_slice(payload);
 }
 
+/// Encodes a [`Duration`] as a `google.protobuf.Timestamp` submessage.
 pub(super) fn timestamp(buffer: &mut Vec<u8>, tag: u32, duration: Duration) {
-    let timestamp = prost_types::Timestamp {
-        seconds: duration.as_secs() as i64,
-        nanos: duration.subsec_nanos() as i32,
-    };
-    encoding::message::encode(tag, &timestamp, buffer);
+    let seconds = duration.as_secs() as i64;
+    let nanos = duration.subsec_nanos() as i32;
+    let len = if seconds != 0 { encoding::int64::encoded_len(1, &seconds) } else { 0 }
+        + if nanos != 0 { encoding::int32::encoded_len(2, &nanos) } else { 0 };
+    message_header(buffer, tag, len);
+    if seconds != 0 {
+        encoding::int64::encode(1, &seconds, buffer);
+    }
+    if nanos != 0 {
+        encoding::int32::encode(2, &nanos, buffer);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Clone, Copy, PartialEq, prost::Message)]
+    struct Timestamp {
+        #[prost(int64, tag = "1")]
+        seconds: i64,
+        #[prost(int32, tag = "2")]
+        nanos: i32,
+    }
 
     #[test]
     fn message_headers_match_runtime_encoding_at_length_boundaries() {
@@ -84,6 +104,28 @@ mod tests {
                 assert_eq!(actual, expected);
                 assert_eq!(actual.len(), message_len(tag, len));
             }
+        }
+    }
+
+    #[test]
+    fn timestamp_matches_prost_message_encoding() {
+        for duration in [
+            Duration::ZERO,
+            Duration::from_secs(123),
+            Duration::new(0, 456),
+            Duration::new(1_700_000_000, 123_456_789),
+            Duration::MAX,
+        ] {
+            let expected_msg = Timestamp {
+                seconds: duration.as_secs() as i64,
+                nanos: duration.subsec_nanos() as i32,
+            };
+            let mut expected = Vec::new();
+            encoding::message::encode(15, &expected_msg, &mut expected);
+
+            let mut actual = Vec::new();
+            timestamp(&mut actual, 15, duration);
+            assert_eq!(actual, expected, "duration={duration:?}");
         }
     }
 }
