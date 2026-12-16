@@ -33,9 +33,3 @@ pub(crate) fn next_lazy_group_id() -> LazyGroupId {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     LazyGroupId::new(NonZeroU64::new(id).expect("LazyGroupId must be non-zero"))
 }
-
-/// Returns `true` if at least one [`LazyGroup`](super::LazyGroup) has been created in this process.
-#[inline]
-pub(crate) fn has_any_lazy_group() -> bool {
-    NEXT_ID.load(Ordering::Relaxed) > 1
-}

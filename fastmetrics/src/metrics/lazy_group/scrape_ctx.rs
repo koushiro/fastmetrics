@@ -16,7 +16,7 @@ use std::{
     rc::Rc,
 };
 
-use super::id::{self, LazyGroupId};
+use super::id::LazyGroupId;
 
 thread_local! {
     static STACK: RefCell<Vec<ScrapeContext>> = const { RefCell::new(Vec::new()) };
@@ -24,14 +24,9 @@ thread_local! {
 
 /// Runs `f` inside a fresh scrape scope on the current thread.
 ///
-/// The scope is automatically popped when `f` returns or unwinds. If no [`LazyGroup`] has been
-/// created in this process, this skips TLS access entirely.
+/// The scope is automatically popped when `f` returns or unwinds.
 #[inline]
 pub(crate) fn with_scope<R>(f: impl FnOnce() -> R) -> R {
-    if !id::has_any_lazy_group() {
-        return f();
-    }
-
     struct ScrapeGuard {
         // Ensure the guard cannot cross threads (`!Send + !Sync`).
         _not_send_sync: PhantomData<*const ()>,
