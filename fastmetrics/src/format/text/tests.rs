@@ -700,3 +700,76 @@ fn family_preserves_child_metric_timestamps() {
         "unexpected Prometheus output:\n{prometheus}"
     );
 }
+
+#[test]
+fn chunked_escaping_preserves_utf8_and_special_sequences() {
+    let mut registry = Registry::default();
+    let info = Info::new(vec![
+        ("plain", "ascii-value"),
+        ("utf8", "café\"αβγ\nback\\slash"),
+        ("edge", "\\\n\""),
+    ]);
+    registry
+        .register("build", "Help café\\nwith \\\"quotes\\\" and \\\\slash", info)
+        .unwrap();
+
+    let mut output = String::new();
+    encode(&mut output, &registry, TextProfile::OpenMetricsV0_0_1).unwrap();
+
+    assert!(
+        output.contains("# HELP build Help café\\nwith \\\"quotes\\\" and \\\\slash\n"),
+        "unexpected help escaping:\n{output}"
+    );
+    assert!(
+        output.contains(
+            r#"build_info{plain="ascii-value",utf8="café\"αβγ\nback\\slash",edge="\\\n\""} 1"#
+        ),
+        "unexpected label value escaping:\n{output}"
+    );
+}
+
+#[test]
+fn label_collision_tracker_rolls_back_between_sibling_samples() {
+    struct SiblingDynamicLabels;
+
+    impl TypedMetric for SiblingDynamicLabels {
+        const TYPE: MetricType = MetricType::Gauge;
+    }
+
+    impl MetricLabelSet for SiblingDynamicLabels {
+        type LabelSet = ();
+    }
+
+    impl EncodeMetric for SiblingDynamicLabels {
+        fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
+            encoder.encode(&[("a-b", "1")], &Gauge::<i64>::new(1))?;
+            encoder.encode(&[("a/b", "2")], &Gauge::<i64>::new(2))
+        }
+    }
+
+    let mut registry = Registry::builder()
+        .with_name_rule(NameRule::Utf8)
+        .with_const_labels([("env", "prod")])
+        .build()
+        .unwrap();
+    registry
+        .register("sibling_metric", "Sibling samples", SiblingDynamicLabels)
+        .unwrap();
+
+    let mut output = String::new();
+    encode(
+        &mut output,
+        &registry,
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+    )
+    .unwrap();
+
+    assert!(
+        output.contains("sibling_metric{env=\"prod\",a_b=\"1\"} 1\n"),
+        "missing first sibling sample:\n{output}"
+    );
+    assert!(
+        output.contains("sibling_metric{env=\"prod\",a_b=\"2\"} 2\n"),
+        "missing second sibling sample:\n{output}"
+    );
+}

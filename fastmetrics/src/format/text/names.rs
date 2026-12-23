@@ -47,19 +47,34 @@ impl NameKind {
     }
 }
 
-pub(super) fn escape_metric_name<'a>(name: &'a str, policy: NamePolicy) -> Result<Cow<'a, str>> {
-    escape_name(Cow::Borrowed(name), policy, NameKind::Metric)
+pub(super) fn escape_metric_name(name: &str, policy: NamePolicy) -> Result<Cow<'_, str>> {
+    escape_name(name, policy, NameKind::Metric)
 }
 
-pub(super) fn escape_label_name<'a>(name: &'a str, policy: NamePolicy) -> Result<Cow<'a, str>> {
-    escape_name(Cow::Borrowed(name), policy, NameKind::Label)
+pub(super) fn escape_label_name(name: &str, policy: NamePolicy) -> Result<Cow<'_, str>> {
+    escape_name(name, policy, NameKind::Label)
 }
 
-fn escape_name<'a>(name: Cow<'a, str>, policy: NamePolicy, kind: NameKind) -> Result<Cow<'a, str>> {
+/// Resolves the base name used for a Counter's `_created` series by stripping a trailing `_total`
+/// suffix from `canonical_name` when present and non-empty.
+pub(super) fn counter_created_base_name<'a>(
+    canonical_name: &'a str,
+    escaped_name: &'a str,
+    policy: NamePolicy,
+) -> Result<Cow<'a, str>> {
+    if let Some(canonical_base) = canonical_name.strip_suffix("_total")
+        && !canonical_base.is_empty()
+    {
+        return escape_metric_name(canonical_base, policy);
+    }
+    Ok(Cow::Borrowed(escaped_name))
+}
+
+fn escape_name(name: &str, policy: NamePolicy, kind: NameKind) -> Result<Cow<'_, str>> {
     match policy {
         NamePolicy::Legacy => {
-            if kind.is_legacy_name(name.as_ref()) {
-                Ok(name)
+            if kind.is_legacy_name(name) {
+                Ok(Cow::Borrowed(name))
             } else {
                 Err(Error::invalid(format!(
                     "{kind_name} name `{name}` is not valid for legacy text profiles",
@@ -68,7 +83,7 @@ fn escape_name<'a>(name: Cow<'a, str>, policy: NamePolicy, kind: NameKind) -> Re
             }
         },
         NamePolicy::V1Escaping(scheme) => match scheme {
-            EscapingScheme::AllowUtf8 => Ok(name),
+            EscapingScheme::AllowUtf8 => Ok(Cow::Borrowed(name)),
             EscapingScheme::Underscores => Ok(escape_underscores(name, kind)),
             EscapingScheme::Dots => Ok(escape_dots(name, kind)),
             EscapingScheme::Values => Ok(escape_values(name, kind)),
@@ -76,9 +91,9 @@ fn escape_name<'a>(name: Cow<'a, str>, policy: NamePolicy, kind: NameKind) -> Re
     }
 }
 
-fn escape_underscores<'a>(name: Cow<'a, str>, kind: NameKind) -> Cow<'a, str> {
-    if kind.is_legacy_name(name.as_ref()) {
-        return name;
+fn escape_underscores(name: &str, kind: NameKind) -> Cow<'_, str> {
+    if kind.is_legacy_name(name) {
+        return Cow::Borrowed(name);
     }
 
     let escaped = name
@@ -90,14 +105,14 @@ fn escape_underscores<'a>(name: Cow<'a, str>, kind: NameKind) -> Cow<'a, str> {
     Cow::Owned(escaped)
 }
 
-fn escape_dots<'a>(name: Cow<'a, str>, kind: NameKind) -> Cow<'a, str> {
+fn escape_dots(name: &str, kind: NameKind) -> Cow<'_, str> {
     let needs_rewrite = name
         .chars()
         .enumerate()
         .any(|(idx, ch)| ch == '.' || ch == '_' || !kind.is_legacy_char(ch, idx == 0));
 
     if !needs_rewrite {
-        return name;
+        return Cow::Borrowed(name);
     }
 
     let mut escaped = String::with_capacity(name.len() + 8);
@@ -113,7 +128,7 @@ fn escape_dots<'a>(name: Cow<'a, str>, kind: NameKind) -> Cow<'a, str> {
     Cow::Owned(escaped)
 }
 
-fn escape_values<'a>(name: Cow<'a, str>, kind: NameKind) -> Cow<'a, str> {
+fn escape_values(name: &str, kind: NameKind) -> Cow<'_, str> {
     let mut escaped = String::with_capacity(name.len() + 8);
     escaped.push_str("U__");
 
