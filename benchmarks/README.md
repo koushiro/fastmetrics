@@ -183,204 +183,204 @@ Each group of metrics includes a counter (u64) and a histogram.
 
 ```text
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 10 metrics * 100 times
-                        time:   [3.5254 ms 3.7638 ms 4.0381 ms]
+                        time:   [3.4135 ms 3.5313 ms 3.6638 ms]
 text::encode/measured (prometheus 0.0.4): 10 metrics * 100 times
-                        time:   [210.97 µs 217.72 µs 228.11 µs]
+                        time:   [201.92 µs 202.95 µs 204.04 µs]
 text::encode/prometheus (prometheus 0.0.4): 10 metrics * 100 times
-                        time:   [571.47 µs 589.17 µs 614.41 µs]
+                        time:   [557.03 µs 563.12 µs 572.60 µs]
 text::encode/prometheus_client (openmetrics 0.0.1): 10 metrics * 100 times
-                        time:   [309.26 µs 311.41 µs 313.66 µs]
+                        time:   [305.53 µs 308.26 µs 312.16 µs]
 text::encode/fastmetrics (prometheus 0.0.4): 10 metrics * 100 times
-                        time:   [189.52 µs 192.58 µs 196.10 µs]
+                        time:   [112.74 µs 113.77 µs 114.92 µs]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 10 metrics * 100 times
-                        time:   [190.93 µs 193.79 µs 197.12 µs]
+                        time:   [113.23 µs 114.25 µs 115.69 µs]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 10 metrics * 100 times
-                        time:   [176.23 µs 178.45 µs 180.91 µs]
+                        time:   [110.99 µs 111.90 µs 112.81 µs]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 10 metrics * 100 times
-                        time:   [301.42 µs 313.95 µs 334.90 µs]
+                        time:   [128.44 µs 131.12 µs 135.63 µs]
 text::encode/fastmetrics (openmetrics 0.0.1): 10 metrics * 100 times
-                        time:   [186.99 µs 199.59 µs 217.87 µs]
+                        time:   [114.05 µs 114.80 µs 115.54 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 10 metrics * 100 times
-                        time:   [193.36 µs 226.94 µs 291.32 µs]
+                        time:   [113.32 µs 114.28 µs 115.42 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 10 metrics * 100 times
-                        time:   [191.21 µs 204.97 µs 221.74 µs]
+                        time:   [111.11 µs 112.16 µs 113.13 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 10 metrics * 100 times
-                        time:   [310.59 µs 317.42 µs 324.82 µs]
+                        time:   [131.93 µs 133.65 µs 135.29 µs]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 10 metrics * 1000 times
-                        time:   [8.3737 ms 8.5896 ms 8.8441 ms]
+                        time:   [8.3331 ms 8.4597 ms 8.6706 ms]
 text::encode/measured (prometheus 0.0.4): 10 metrics * 1000 times
-                        time:   [222.83 µs 224.85 µs 227.32 µs]
+                        time:   [216.34 µs 217.18 µs 218.15 µs]
 text::encode/prometheus (prometheus 0.0.4): 10 metrics * 1000 times
-                        time:   [628.12 µs 635.15 µs 643.26 µs]
+                        time:   [614.43 µs 620.41 µs 627.65 µs]
 text::encode/prometheus_client (openmetrics 0.0.1): 10 metrics * 1000 times
-                        time:   [342.82 µs 357.05 µs 375.16 µs]
+                        time:   [329.71 µs 331.27 µs 333.19 µs]
 text::encode/fastmetrics (prometheus 0.0.4): 10 metrics * 1000 times
-                        time:   [198.36 µs 206.54 µs 218.70 µs]
+                        time:   [122.75 µs 123.27 µs 123.91 µs]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 10 metrics * 1000 times
-                        time:   [201.32 µs 220.82 µs 248.23 µs]
+                        time:   [123.41 µs 125.14 µs 127.20 µs]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 10 metrics * 1000 times
-                        time:   [187.40 µs 189.90 µs 192.52 µs]
+                        time:   [120.30 µs 120.87 µs 121.53 µs]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 10 metrics * 1000 times
-                        time:   [337.70 µs 350.47 µs 367.23 µs]
+                        time:   [138.71 µs 139.82 µs 141.64 µs]
 text::encode/fastmetrics (openmetrics 0.0.1): 10 metrics * 1000 times
-                        time:   [201.62 µs 203.88 µs 206.44 µs]
+                        time:   [123.18 µs 124.40 µs 126.23 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 10 metrics * 1000 times
-                        time:   [204.21 µs 217.58 µs 234.77 µs]
+                        time:   [122.64 µs 123.12 µs 123.67 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 10 metrics * 1000 times
-                        time:   [190.77 µs 193.72 µs 198.24 µs]
+                        time:   [120.58 µs 121.04 µs 121.63 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 10 metrics * 1000 times
-                        time:   [319.89 µs 329.52 µs 342.98 µs]
+                        time:   [142.67 µs 144.27 µs 146.91 µs]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 10 metrics * 10000 times
-                        time:   [9.2399 ms 9.4363 ms 9.6163 ms]
+                        time:   [9.3668 ms 9.5188 ms 9.6621 ms]
 text::encode/measured (prometheus 0.0.4): 10 metrics * 10000 times
-                        time:   [220.82 µs 222.15 µs 223.69 µs]
+                        time:   [218.80 µs 219.96 µs 221.34 µs]
 text::encode/prometheus (prometheus 0.0.4): 10 metrics * 10000 times
-                        time:   [621.55 µs 626.37 µs 632.11 µs]
+                        time:   [624.28 µs 626.72 µs 629.49 µs]
 text::encode/prometheus_client (openmetrics 0.0.1): 10 metrics * 10000 times
-                        time:   [332.51 µs 335.27 µs 338.74 µs]
+                        time:   [333.22 µs 334.94 µs 336.93 µs]
 text::encode/fastmetrics (prometheus 0.0.4): 10 metrics * 10000 times
-                        time:   [194.58 µs 195.98 µs 197.70 µs]
+                        time:   [123.14 µs 123.80 µs 124.61 µs]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 10 metrics * 10000 times
-                        time:   [197.11 µs 199.29 µs 201.86 µs]
+                        time:   [123.98 µs 125.84 µs 129.12 µs]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 10 metrics * 10000 times
-                        time:   [186.30 µs 187.76 µs 189.80 µs]
+                        time:   [120.33 µs 121.24 µs 122.26 µs]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 10 metrics * 10000 times
-                        time:   [314.24 µs 316.07 µs 318.29 µs]
+                        time:   [139.13 µs 140.05 µs 141.49 µs]
 text::encode/fastmetrics (openmetrics 0.0.1): 10 metrics * 10000 times
-                        time:   [199.49 µs 201.05 µs 202.81 µs]
+                        time:   [123.12 µs 123.69 µs 124.33 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 10 metrics * 10000 times
-                        time:   [200.82 µs 205.62 µs 212.68 µs]
+                        time:   [124.17 µs 124.59 µs 125.04 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 10 metrics * 10000 times
-                        time:   [193.77 µs 204.72 µs 219.21 µs]
+                        time:   [121.08 µs 122.20 µs 123.73 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 10 metrics * 10000 times
-                        time:   [315.32 µs 316.75 µs 318.38 µs]
+                        time:   [144.82 µs 145.60 µs 146.47 µs]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 10 metrics * 100000 times
-                        time:   [9.7215 ms 9.8955 ms 10.072 ms]
+                        time:   [9.7409 ms 9.8577 ms 9.9615 ms]
 text::encode/measured (prometheus 0.0.4): 10 metrics * 100000 times
-                        time:   [216.22 µs 216.79 µs 217.45 µs]
+                        time:   [219.23 µs 222.81 µs 228.50 µs]
 text::encode/prometheus (prometheus 0.0.4): 10 metrics * 100000 times
-                        time:   [649.38 µs 654.03 µs 659.45 µs]
+                        time:   [672.58 µs 690.73 µs 718.56 µs]
 text::encode/prometheus_client (openmetrics 0.0.1): 10 metrics * 100000 times
-                        time:   [340.30 µs 352.79 µs 368.54 µs]
+                        time:   [334.73 µs 337.46 µs 340.52 µs]
 text::encode/fastmetrics (prometheus 0.0.4): 10 metrics * 100000 times
-                        time:   [196.74 µs 198.39 µs 200.62 µs]
+                        time:   [127.27 µs 129.13 µs 132.08 µs]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 10 metrics * 100000 times
-                        time:   [197.79 µs 199.77 µs 202.47 µs]
+                        time:   [125.85 µs 126.36 µs 126.96 µs]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 10 metrics * 100000 times
-                        time:   [190.43 µs 191.55 µs 192.77 µs]
+                        time:   [124.58 µs 127.97 µs 132.94 µs]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 10 metrics * 100000 times
-                        time:   [317.66 µs 320.87 µs 325.02 µs]
+                        time:   [141.73 µs 142.56 µs 143.53 µs]
 text::encode/fastmetrics (openmetrics 0.0.1): 10 metrics * 100000 times
-                        time:   [203.32 µs 206.44 µs 209.73 µs]
+                        time:   [126.57 µs 127.12 µs 127.69 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 10 metrics * 100000 times
-                        time:   [201.19 µs 202.53 µs 204.05 µs]
+                        time:   [126.86 µs 127.66 µs 128.60 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 10 metrics * 100000 times
-                        time:   [196.72 µs 200.98 µs 206.52 µs]
+                        time:   [125.11 µs 125.68 µs 126.28 µs]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 10 metrics * 100000 times
-                        time:   [320.40 µs 325.27 µs 331.97 µs]
+                        time:   [147.04 µs 147.96 µs 149.39 µs]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 100 metrics * 100 times
-                        time:   [39.657 ms 41.512 ms 44.426 ms]
+                        time:   [38.111 ms 38.864 ms 39.721 ms]
 text::encode/measured (prometheus 0.0.4): 100 metrics * 100 times
-                        time:   [2.1261 ms 2.1715 ms 2.2288 ms]
+                        time:   [2.0733 ms 2.0837 ms 2.0953 ms]
 text::encode/prometheus (prometheus 0.0.4): 100 metrics * 100 times
-                        time:   [6.0765 ms 6.1496 ms 6.2293 ms]
+                        time:   [5.9244 ms 5.9498 ms 5.9759 ms]
 text::encode/prometheus_client (openmetrics 0.0.1): 100 metrics * 100 times
-                        time:   [3.1913 ms 3.3218 ms 3.5030 ms]
+                        time:   [3.0895 ms 3.1055 ms 3.1255 ms]
 text::encode/fastmetrics (prometheus 0.0.4): 100 metrics * 100 times
-                        time:   [1.8509 ms 1.8690 ms 1.8905 ms]
+                        time:   [1.2002 ms 1.2099 ms 1.2236 ms]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 100 metrics * 100 times
-                        time:   [1.9367 ms 2.1599 ms 2.4857 ms]
+                        time:   [1.1932 ms 1.2030 ms 1.2148 ms]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 100 metrics * 100 times
-                        time:   [1.8476 ms 1.9035 ms 1.9619 ms]
+                        time:   [1.1678 ms 1.1772 ms 1.1901 ms]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 100 metrics * 100 times
-                        time:   [3.4592 ms 4.1517 ms 4.8928 ms]
+                        time:   [1.3633 ms 1.3767 ms 1.3938 ms]
 text::encode/fastmetrics (openmetrics 0.0.1): 100 metrics * 100 times
-                        time:   [1.9561 ms 2.0201 ms 2.0921 ms]
+                        time:   [1.2005 ms 1.2063 ms 1.2124 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 100 metrics * 100 times
-                        time:   [1.8927 ms 1.9152 ms 1.9421 ms]
+                        time:   [1.2157 ms 1.2294 ms 1.2455 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 100 metrics * 100 times
-                        time:   [1.8132 ms 1.8309 ms 1.8559 ms]
+                        time:   [1.1879 ms 1.2329 ms 1.2916 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 100 metrics * 100 times
-                        time:   [3.0047 ms 3.1368 ms 3.3991 ms]
+                        time:   [1.4318 ms 1.4594 ms 1.4843 ms]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 100 metrics * 1000 times
-                        time:   [84.067 ms 85.561 ms 87.204 ms]
+                        time:   [84.278 ms 85.181 ms 86.294 ms]
 text::encode/measured (prometheus 0.0.4): 100 metrics * 1000 times
-                        time:   [2.2310 ms 2.2508 ms 2.2782 ms]
+                        time:   [2.2076 ms 2.2163 ms 2.2263 ms]
 text::encode/prometheus (prometheus 0.0.4): 100 metrics * 1000 times
-                        time:   [6.3827 ms 6.6114 ms 7.0172 ms]
+                        time:   [6.4466 ms 6.5866 ms 6.8368 ms]
 text::encode/prometheus_client (openmetrics 0.0.1): 100 metrics * 1000 times
-                        time:   [3.3210 ms 3.3416 ms 3.3667 ms]
+                        time:   [3.3536 ms 3.3888 ms 3.4405 ms]
 text::encode/fastmetrics (prometheus 0.0.4): 100 metrics * 1000 times
-                        time:   [1.9813 ms 2.0758 ms 2.2662 ms]
+                        time:   [1.2976 ms 1.3066 ms 1.3167 ms]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 100 metrics * 1000 times
-                        time:   [2.0159 ms 2.0335 ms 2.0563 ms]
+                        time:   [1.2911 ms 1.3040 ms 1.3239 ms]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 100 metrics * 1000 times
-                        time:   [1.9577 ms 2.0040 ms 2.0578 ms]
+                        time:   [1.2907 ms 1.3178 ms 1.3571 ms]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 100 metrics * 1000 times
-                        time:   [3.2028 ms 3.2171 ms 3.2324 ms]
+                        time:   [1.4636 ms 1.4784 ms 1.4941 ms]
 text::encode/fastmetrics (openmetrics 0.0.1): 100 metrics * 1000 times
-                        time:   [2.0586 ms 2.0800 ms 2.1070 ms]
+                        time:   [1.3034 ms 1.3144 ms 1.3259 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 100 metrics * 1000 times
-                        time:   [2.0033 ms 2.0147 ms 2.0298 ms]
+                        time:   [1.2924 ms 1.2970 ms 1.3025 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 100 metrics * 1000 times
-                        time:   [1.9552 ms 2.0013 ms 2.0715 ms]
+                        time:   [1.2728 ms 1.2965 ms 1.3368 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 100 metrics * 1000 times
-                        time:   [3.2321 ms 3.2683 ms 3.3058 ms]
+                        time:   [1.5159 ms 1.5217 ms 1.5274 ms]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 100 metrics * 10000 times
-                        time:   [97.875 ms 101.25 ms 105.68 ms]
+                        time:   [97.397 ms 98.186 ms 98.993 ms]
 text::encode/measured (prometheus 0.0.4): 100 metrics * 10000 times
-                        time:   [2.2638 ms 2.2802 ms 2.2985 ms]
+                        time:   [2.2384 ms 2.2475 ms 2.2580 ms]
 text::encode/prometheus (prometheus 0.0.4): 100 metrics * 10000 times
-                        time:   [6.8675 ms 7.0251 ms 7.2153 ms]
+                        time:   [6.6125 ms 6.6539 ms 6.6985 ms]
 text::encode/prometheus_client (openmetrics 0.0.1): 100 metrics * 10000 times
-                        time:   [3.4849 ms 3.5539 ms 3.6422 ms]
+                        time:   [3.3911 ms 3.4438 ms 3.5354 ms]
 text::encode/fastmetrics (prometheus 0.0.4): 100 metrics * 10000 times
-                        time:   [2.0706 ms 2.1103 ms 2.1529 ms]
+                        time:   [1.2869 ms 1.2912 ms 1.2957 ms]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 100 metrics * 10000 times
-                        time:   [2.0438 ms 2.0592 ms 2.0777 ms]
+                        time:   [1.2851 ms 1.2902 ms 1.2967 ms]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 100 metrics * 10000 times
-                        time:   [1.9628 ms 1.9829 ms 2.0121 ms]
+                        time:   [1.2654 ms 1.2766 ms 1.2897 ms]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 100 metrics * 10000 times
-                        time:   [3.2864 ms 3.3324 ms 3.3918 ms]
+                        time:   [1.5019 ms 1.5801 ms 1.6786 ms]
 text::encode/fastmetrics (openmetrics 0.0.1): 100 metrics * 10000 times
-                        time:   [2.0681 ms 2.1021 ms 2.1519 ms]
+                        time:   [1.3013 ms 1.3169 ms 1.3434 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 100 metrics * 10000 times
-                        time:   [2.1676 ms 2.2307 ms 2.3093 ms]
+                        time:   [1.3088 ms 1.3286 ms 1.3598 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 100 metrics * 10000 times
-                        time:   [1.9711 ms 1.9964 ms 2.0223 ms]
+                        time:   [1.2713 ms 1.2975 ms 1.3416 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 100 metrics * 10000 times
-                        time:   [3.2559 ms 3.2834 ms 3.3166 ms]
+                        time:   [1.4998 ms 1.5110 ms 1.5273 ms]
 
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 100 metrics * 100000 times
-                        time:   [107.74 ms 109.35 ms 111.02 ms]
+                        time:   [107.78 ms 109.42 ms 111.23 ms]
 text::encode/measured (prometheus 0.0.4): 100 metrics * 100000 times
-                        time:   [2.2162 ms 2.2255 ms 2.2361 ms]
+                        time:   [2.2235 ms 2.2828 ms 2.3894 ms]
 text::encode/prometheus (prometheus 0.0.4): 100 metrics * 100000 times
-                        time:   [6.7918 ms 6.8506 ms 6.9221 ms]
+                        time:   [6.8546 ms 6.9062 ms 6.9684 ms]
 text::encode/prometheus_client (openmetrics 0.0.1): 100 metrics * 100000 times
-                        time:   [3.3975 ms 3.4649 ms 3.5601 ms]
+                        time:   [3.3720 ms 3.4012 ms 3.4373 ms]
 text::encode/fastmetrics (prometheus 0.0.4): 100 metrics * 100000 times
-                        time:   [2.0658 ms 2.1076 ms 2.1574 ms]
+                        time:   [1.3091 ms 1.3171 ms 1.3269 ms]
 text::encode/fastmetrics (prometheus 1.0.0, legacy + underscores): 100 metrics * 100000 times
-                        time:   [2.0866 ms 2.1549 ms 2.2365 ms]
+                        time:   [1.3197 ms 1.3492 ms 1.4054 ms]
 text::encode/fastmetrics (prometheus 1.0.0, allow utf8): 100 metrics * 100000 times
-                        time:   [1.9460 ms 1.9699 ms 2.0022 ms]
+                        time:   [1.2864 ms 1.2952 ms 1.3072 ms]
 text::encode/fastmetrics (prometheus 1.0.0, utf8 + underscores): 100 metrics * 100000 times
-                        time:   [3.2144 ms 3.4183 ms 3.8892 ms]
+                        time:   [1.4906 ms 1.5225 ms 1.5751 ms]
 text::encode/fastmetrics (openmetrics 0.0.1): 100 metrics * 100000 times
-                        time:   [2.0595 ms 2.0794 ms 2.1038 ms]
+                        time:   [1.3261 ms 1.3330 ms 1.3411 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, legacy + underscores): 100 metrics * 100000 times
-                        time:   [2.0333 ms 2.0389 ms 2.0454 ms]
+                        time:   [1.3195 ms 1.3254 ms 1.3311 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, allow utf8): 100 metrics * 100000 times
-                        time:   [1.9632 ms 1.9792 ms 1.9980 ms]
+                        time:   [1.2897 ms 1.3188 ms 1.3690 ms]
 text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 100 metrics * 100000 times
-                        time:   [3.2195 ms 3.2432 ms 3.2749 ms]
+                        time:   [1.5290 ms 1.5408 ms 1.5542 ms]
 ```
 
 ## Protobuf Encoding
