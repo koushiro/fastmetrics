@@ -493,3 +493,56 @@ fn const_and_lifetime_generic_structs_infer_conditional_bounds() {
         "#}
     );
 }
+
+#[test]
+fn deprecated_types_derive_without_warnings_and_doc_comments_trim_whitespace() {
+    #[deprecated(note = "test deprecation")]
+    #[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+    enum OldValue {
+        V1,
+    }
+
+    #[deprecated(note = "test deprecation")]
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct OldLabels {
+        v: &'static str,
+    }
+
+    #[deprecated(note = "test deprecation")]
+    #[derive(Debug, PartialEq, StateSetValue)]
+    enum OldState {
+        On,
+    }
+
+    #[deprecated(note = "test deprecation")]
+    #[derive(Default, Register)]
+    struct OldMetrics {
+        /// Line one   
+        ///   Line two  
+        requests: Counter,
+    }
+
+    #[allow(deprecated)]
+    {
+        assert_eq!(collect_names::<OldLabels>(), ["v"]);
+        assert_eq!(OldState::variants(), &[OldState::On]);
+        let _val = OldValue::V1;
+
+        let mut registry = Registry::default();
+        let metrics = OldMetrics::default();
+        metrics.register(&mut registry).unwrap();
+        metrics.requests.inc();
+
+        let mut output = String::new();
+        text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+        assert_eq!(
+            output,
+            indoc::indoc! {r#"
+                # TYPE requests counter
+                # HELP requests Line one Line two
+                requests_total 1
+                # EOF
+            "#}
+        );
+    }
+}

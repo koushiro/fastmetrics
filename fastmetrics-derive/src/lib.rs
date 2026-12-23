@@ -296,7 +296,7 @@ pub fn derive_state_set_value(input: TokenStream) -> TokenStream {
 /// // println!("{}", output);
 /// ```
 #[proc_macro_derive(Register, attributes(register))]
-pub fn derive_register_derive(input: TokenStream) -> TokenStream {
+pub fn derive_register(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     register::expand_derive(&input).unwrap_or_else(Error::into_compile_error).into()
 }

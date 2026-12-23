@@ -1,42 +1,25 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Error, Fields, FieldsNamed, Result, parse_quote};
+use syn::{DeriveInput, Result, parse_quote};
 
 use crate::{
-    label_attributes::LabelAttributes,
+    label_attributes::{ParsedLabelField, parse_label_fields},
     utils::{cfg_attributes, generic_params, type_uses_params, unraw_ident, wrap_in_const},
 };
 
 /// Expands `#[derive(LabelSetSchema)]` for structs with named fields.
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
+    let parsed_fields = parse_label_fields(input, "LabelSetSchema")?;
+    Ok(wrap_in_const(input, expand_impl(input, &parsed_fields)))
+}
+
+pub fn expand_impl(input: &DeriveInput, parsed_fields: &[ParsedLabelField<'_>]) -> TokenStream {
     let name = &input.ident;
-
-    // Only works for structs with named fields.
-    let fields = match &input.data {
-        Data::Struct(data) => match &data.fields {
-            Fields::Named(FieldsNamed { named, .. }) => named,
-            _ => {
-                let error =
-                    "#[derive(LabelSetSchema)] can only be derived for structs with named fields.";
-                return Err(Error::new_spanned(name, error));
-            },
-        },
-        _ => {
-            let error =
-                "#[derive(LabelSetSchema)] can only be derived for structs with named fields.";
-            return Err(Error::new_spanned(name, error));
-        },
-    };
-
-    let parsed_fields = fields
-        .iter()
-        .map(|field| Ok((field, LabelAttributes::parse(field)?)))
-        .collect::<Result<Vec<_>>>()?;
 
     let params = generic_params(&input.generics);
     let mut generics = input.generics.clone();
-    for (field, attrs) in &parsed_fields {
-        if attrs.label.flatten && type_uses_params(&field.ty, &params) {
+    for ParsedLabelField { field, label } in parsed_fields {
+        if label.flatten && type_uses_params(&field.ty, &params) {
             let ty = &field.ty;
             generics
                 .make_where_clause()
@@ -46,20 +29,20 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     }
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
-    let visit_stmts = parsed_fields.iter().map(|(field, attrs)| {
+    let visit_stmts = parsed_fields.iter().map(|ParsedLabelField { field, label }| {
         let ident = field.ident.as_ref().expect("fields must be named");
         let cfg_attrs = cfg_attributes(&field.attrs);
 
-        if attrs.label.skip {
+        if label.skip {
             quote! {}
-        } else if attrs.label.flatten {
+        } else if label.flatten {
             let ty = &field.ty;
             quote! {
                 #(#cfg_attrs)*
                 <#ty as ::fastmetrics::raw::LabelSetSchema>::for_each_name(f);
             }
         } else {
-            let field_name_tokens = if let Some(rename) = &attrs.label.rename {
+            let field_name_tokens = if let Some(rename) = &label.rename {
                 rename.to_token_stream()
             } else {
                 let ident_str = unraw_ident(ident);
@@ -73,7 +56,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         }
     });
 
-    let impl_block = quote! {
+    quote! {
         #[automatically_derived]
         impl #impl_generics ::fastmetrics::raw::LabelSetSchema for #name #ty_generics #where_clause {
             fn for_each_name(f: &mut dyn ::core::ops::FnMut(&str)) {
@@ -81,7 +64,5 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                 #(#visit_stmts)*
             }
         }
-    };
-
-    Ok(wrap_in_const(input, impl_block))
+    }
 }

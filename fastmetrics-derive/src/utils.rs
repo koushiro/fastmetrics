@@ -3,8 +3,9 @@ use std::collections::HashSet;
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens as _, quote};
 use syn::{
-    Attribute, DeriveInput, Expr, ExprLit, GenericArgument, GenericParam, Generics, Ident, Lit,
-    LitStr, Path, PathArguments, Result, ReturnType, Type, TypeParamBound, ext::IdentExt as _,
+    Attribute, Data, DeriveInput, Error, Expr, ExprLit, Field, Fields, FieldsNamed,
+    GenericArgument, GenericParam, Generics, Ident, Lit, LitStr, Path, PathArguments, Result,
+    ReturnType, Token, Type, TypeParamBound, ext::IdentExt as _, punctuated::Punctuated,
 };
 
 /// Returns the identifier name with any raw-identifier prefix (`r#`) removed.
@@ -134,14 +135,37 @@ fn tokens_use_params(tokens: TokenStream, params: &GenericParams<'_>) -> bool {
     })
 }
 
+/// Extracts the named fields of a struct or returns a uniform derive error.
+pub fn named_struct_fields<'a>(
+    input: &'a DeriveInput,
+    macro_name: &str,
+) -> Result<&'a Punctuated<Field, Token![,]>> {
+    match &input.data {
+        Data::Struct(data) => match &data.fields {
+            Fields::Named(FieldsNamed { named, .. }) => Ok(named),
+            _ => Err(Error::new_spanned(
+                &input.ident,
+                format!(
+                    "#[derive({macro_name})] can only be derived for structs with named fields."
+                ),
+            )),
+        },
+        _ => Err(Error::new_spanned(
+            &input.ident,
+            format!("#[derive({macro_name})] can only be derived for structs with named fields."),
+        )),
+    }
+}
+
 /// Wraps the impl block in a "dummy const"
 pub fn wrap_in_const(input: &DeriveInput, impl_block: TokenStream) -> TokenStream {
     let attrs = input.attrs.iter().filter(|attr| is_lint_attribute(attr));
 
     quote! {
         #[doc(hidden)]
+        #[allow(deprecated)]
+        #(#attrs)*
         const _: () = {
-            #(#attrs)*
             #impl_block
         };
     }
