@@ -15,7 +15,7 @@ use crate::{
         unknown::Unknown,
     },
     raw::{LabelSetSchema, MetricLabelSet, MetricType, TypedMetric},
-    registry::{NameRule, Registry},
+    registry::{NameRule, Registry, Unit},
 };
 
 #[test]
@@ -227,7 +227,7 @@ fn legacy_profiles_reject_utf8_metric_name() {
 }
 
 #[test]
-fn v1_allow_utf8_keeps_utf8_metric_and_label_names() {
+fn v1_allow_utf8_quotes_utf8_metric_and_label_names() {
     let mut registry = Registry::builder()
         .with_name_rule(NameRule::Utf8)
         .with_const_labels([("标签", "值")])
@@ -235,6 +235,80 @@ fn v1_allow_utf8_keeps_utf8_metric_and_label_names() {
         .unwrap();
 
     registry.register("指标", "UTF-8 metric name", Unknown::new(1_i64)).unwrap();
+    registry
+        .register("legacy_metric", "Legacy metric name", Unknown::new(2_i64))
+        .unwrap();
+
+    for (profile, expected_type) in [
+        (TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::AllowUtf8 }, "untyped"),
+        (TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::AllowUtf8 }, "unknown"),
+    ] {
+        let mut output = String::new();
+        encode(&mut output, &registry, profile).unwrap();
+
+        assert!(
+            output.contains(&format!("# TYPE \"指标\" {expected_type}\n")),
+            "UTF-8 TYPE must be quoted: {output}"
+        );
+        assert!(
+            output.contains("# HELP \"指标\" UTF-8 metric name\n"),
+            "UTF-8 HELP must be quoted: {output}"
+        );
+        assert!(
+            output.contains("{\"指标\",\"标签\"=\"值\"} 1\n"),
+            "UTF-8 metric name must be quoted inside braces: {output}"
+        );
+        assert!(
+            output.contains("legacy_metric{\"标签\"=\"值\"} 2\n"),
+            "legacy metric name must remain unquoted while UTF-8 label is quoted: {output}"
+        );
+    }
+}
+
+#[test]
+fn v1_allow_utf8_quotes_no_label_and_suffixed_metrics() {
+    #[derive(Copy, Clone, Debug, PartialEq)]
+    enum AppState {
+        Ready,
+        Idle,
+    }
+
+    impl StateSetValue for AppState {
+        fn variants() -> &'static [Self] {
+            &[Self::Ready, Self::Idle]
+        }
+
+        fn as_str(&self) -> &str {
+            match self {
+                Self::Ready => "ready",
+                Self::Idle => "idle",
+            }
+        }
+    }
+
+    let mut registry = Registry::builder().with_name_rule(NameRule::Utf8).build().unwrap();
+
+    registry.register("指标", "No labels", Unknown::new(1_i64)).unwrap();
+
+    let counter = <Counter>::with_created(Duration::from_secs(1700000000));
+    counter.inc();
+    registry.register("http.requests", "Total requests", counter).unwrap();
+
+    let counter_total = <Counter>::with_created(Duration::from_secs(1700000000));
+    counter_total.inc();
+    registry.register("rpc.calls_total", "Total RPC calls", counter_total).unwrap();
+
+    let hist = Histogram::new([1.0]);
+    hist.observe(0.5);
+    registry
+        .register_with_unit("http.duration", "Request duration", Unit::Seconds, hist)
+        .unwrap();
+
+    let states = StateSet::new(AppState::Ready);
+    registry.register("app.state", "App state", states).unwrap();
+
+    let info = Info::new(vec![("app.ver", "1.0")]);
+    registry.register("app.build", "Build info", info).unwrap();
 
     let mut output = String::new();
     encode(
@@ -244,7 +318,46 @@ fn v1_allow_utf8_keeps_utf8_metric_and_label_names() {
     )
     .unwrap();
 
-    assert!(output.contains("指标{标签=\"值\"} 1"), "allow-utf-8 must keep UTF-8 names: {output}");
+    assert!(output.contains("{\"指标\"} 1\n"), "unexpected no-label UTF-8 sample:\n{output}");
+    assert!(output.contains("# TYPE \"http.requests\" counter\n"), "unexpected output:\n{output}");
+    assert!(output.contains("{\"http.requests_total\"} 1\n"), "unexpected output:\n{output}");
+    assert!(
+        output.contains("{\"http.requests_created\"} 1700000000\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(output.contains("{\"rpc.calls_total\"} 1\n"), "unexpected output:\n{output}");
+    assert!(
+        output.contains("{\"rpc.calls_created\"} 1700000000\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("# UNIT \"http.duration_seconds\" seconds\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("{\"http.duration_seconds_bucket\",le=\"1.0\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("{\"http.duration_seconds_bucket\",le=\"+Inf\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("{\"http.duration_seconds_count\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("{\"http.duration_seconds_sum\"} 0.5\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("{\"app.state\",\"app.state\"=\"ready\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains("{\"app.build_info\",\"app.ver\"=\"1.0\"} 1\n"),
+        "unexpected output:\n{output}"
+    );
 }
 
 #[test]
@@ -261,7 +374,7 @@ fn v1_underscores_escapes_utf8_metric_and_label_names() {
     encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
     )
     .unwrap();
 
@@ -281,7 +394,7 @@ fn v1_dots_and_values_escape_metric_names() {
     encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Dots },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Dots },
     )
     .unwrap();
     assert!(output.contains("foo__bar_dot_baz 1"), "dots escaping mismatch: {output}");
@@ -290,10 +403,130 @@ fn v1_dots_and_values_escape_metric_names() {
     encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Values },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Values },
     )
     .unwrap();
     assert!(output.contains("U__foo__bar_2E_baz 1"), "values escaping mismatch: {output}");
+}
+
+#[test]
+fn v1_values_preserves_legacy_names_and_escapes_u_prefix() {
+    let mut registry = Registry::builder()
+        .with_name_rule(NameRule::Utf8)
+        .with_const_labels([("method", "GET")])
+        .build()
+        .unwrap();
+
+    let hist = Histogram::new([1.0]);
+    hist.observe(0.5);
+    registry.register("http_duration", "Duration", hist).unwrap();
+    registry
+        .register("U__prefixed", "Already prefixed", Unknown::new(7_i64))
+        .unwrap();
+
+    for profile in [
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Values },
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Values },
+    ] {
+        let mut output = String::new();
+        encode(&mut output, &registry, profile).unwrap();
+
+        assert!(
+            output.contains("http_duration_bucket{method=\"GET\",le=\"1.0\"} 1\n"),
+            "legacy metric and label names must not gain U__ prefix:\n{output}"
+        );
+        assert!(
+            output.contains("U__U____prefixed{method=\"GET\"} 7\n"),
+            "legacy names starting with U__ must be value-encoded for round-tripping:\n{output}"
+        );
+    }
+}
+
+#[test]
+fn float_special_values_use_spec_spelling() {
+    let mut registry = Registry::default();
+    registry
+        .register("g_pos_inf", "pos inf", Gauge::<f64>::new(f64::INFINITY))
+        .unwrap();
+    registry
+        .register("g_neg_inf", "neg inf", Gauge::<f64>::new(f64::NEG_INFINITY))
+        .unwrap();
+    registry.register("g_nan", "nan", Gauge::<f64>::new(-f64::NAN)).unwrap();
+    registry
+        .register("g_pos_inf_f32", "pos inf f32", Gauge::<f32>::new(f32::INFINITY))
+        .unwrap();
+    registry
+        .register("g_neg_inf_f32", "neg inf f32", Gauge::<f32>::new(f32::NEG_INFINITY))
+        .unwrap();
+    registry.register("g_nan_f32", "nan f32", Gauge::<f32>::new(f32::NAN)).unwrap();
+    registry.register("u_inf", "unknown inf", Unknown::new(f64::INFINITY)).unwrap();
+
+    for profile in [
+        TextProfile::PrometheusV0_0_4,
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::AllowUtf8 },
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::AllowUtf8 },
+    ] {
+        let mut output = String::new();
+        encode(&mut output, &registry, profile).unwrap();
+
+        assert!(output.contains("g_pos_inf +Inf\n"), "expected +Inf:\n{output}");
+        assert!(output.contains("g_neg_inf -Inf\n"), "expected -Inf:\n{output}");
+        assert!(output.contains("g_nan NaN\n"), "expected NaN:\n{output}");
+        assert!(output.contains("g_pos_inf_f32 +Inf\n"), "expected f32 +Inf:\n{output}");
+        assert!(output.contains("g_neg_inf_f32 -Inf\n"), "expected f32 -Inf:\n{output}");
+        assert!(output.contains("g_nan_f32 NaN\n"), "expected f32 NaN:\n{output}");
+        assert!(output.contains("u_inf +Inf\n"), "expected unknown +Inf:\n{output}");
+    }
+
+    // OpenMetrics-only features: exemplar values and negative-infinity GaugeHistogram buckets.
+    struct ExemplarInfCounter;
+
+    impl TypedMetric for ExemplarInfCounter {
+        const TYPE: MetricType = MetricType::Counter;
+    }
+
+    impl MetricLabelSet for ExemplarInfCounter {
+        type LabelSet = ();
+    }
+
+    impl EncodeMetric for ExemplarInfCounter {
+        fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
+            encoder.encode_counter(
+                CounterValue::F64(f64::INFINITY),
+                Some(Exemplar::new(&[("trace.id", "abc")], f64::NEG_INFINITY, None)),
+                None,
+                None,
+            )
+        }
+    }
+
+    let mut om_registry = Registry::builder().with_name_rule(NameRule::Utf8).build().unwrap();
+    om_registry.register("c_inf", "counter inf", ExemplarInfCounter).unwrap();
+
+    let gh = GaugeHistogram::new([f64::NEG_INFINITY]);
+    gh.observe(f64::NEG_INFINITY);
+    om_registry.register("gh_neg_inf", "gauge histogram", gh).unwrap();
+
+    let mut output = String::new();
+    encode(
+        &mut output,
+        &om_registry,
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::AllowUtf8 },
+    )
+    .unwrap();
+
+    assert!(
+        output.contains("c_inf_total +Inf # {\"trace.id\"=\"abc\"} -Inf\n"),
+        "expected counter +Inf and quoted UTF-8 exemplar label with -Inf:\n{output}"
+    );
+    assert!(
+        output.contains("gh_neg_inf_bucket{le=\"-Inf\"} 1\n"),
+        "expected bucket le=\"-Inf\":\n{output}"
+    );
+    assert!(
+        output.contains("gh_neg_inf_bucket{le=\"+Inf\"} 1\n"),
+        "expected bucket le=\"+Inf\":\n{output}"
+    );
 }
 
 #[test]
@@ -306,7 +539,7 @@ fn v1_underscores_rejects_family_name_collisions_after_escaping() {
     let err = encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
     )
     .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Duplicated);
@@ -323,7 +556,7 @@ fn v1_dots_rejects_family_name_collisions_after_escaping() {
     let err = encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Dots },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Dots },
     )
     .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Duplicated);
@@ -343,7 +576,7 @@ fn v1_underscores_rejects_const_label_name_collisions_after_escaping() {
     let err = encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
     )
     .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Duplicated);
@@ -381,7 +614,7 @@ fn v1_dots_rejects_family_label_name_collisions_after_escaping() {
     let err = encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Dots },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Dots },
     )
     .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Duplicated);
@@ -703,18 +936,20 @@ fn family_preserves_child_metric_timestamps() {
 
 #[test]
 fn chunked_escaping_preserves_utf8_and_special_sequences() {
-    let mut registry = Registry::default();
-    let info = Info::new(vec![
-        ("plain", "ascii-value"),
-        ("utf8", "café\"αβγ\nback\\slash"),
-        ("edge", "\\\n\""),
-    ]);
+    let mut registry = Registry::builder()
+        .with_const_labels([
+            ("plain", "ascii-value"),
+            ("utf8", "café\"αβγ\nback\\slash"),
+            ("edge", "\\\n\""),
+        ])
+        .build()
+        .unwrap();
     registry
-        .register("build", "Help café\\nwith \\\"quotes\\\" and \\\\slash", info)
+        .register("build", "Help café\\nwith \\\"quotes\\\" and \\\\slash", Gauge::<i64>::new(1))
         .unwrap();
 
     let mut output = String::new();
-    encode(&mut output, &registry, TextProfile::OpenMetricsV0_0_1).unwrap();
+    encode(&mut output, &registry, TextProfile::PrometheusV0_0_4).unwrap();
 
     assert!(
         output.contains("# HELP build Help café\\nwith \\\"quotes\\\" and \\\\slash\n"),
@@ -722,7 +957,7 @@ fn chunked_escaping_preserves_utf8_and_special_sequences() {
     );
     assert!(
         output.contains(
-            r#"build_info{plain="ascii-value",utf8="café\"αβγ\nback\\slash",edge="\\\n\""} 1"#
+            r#"build{plain="ascii-value",utf8="café\"αβγ\nback\\slash",edge="\\\n\""} 1"#
         ),
         "unexpected label value escaping:\n{output}"
     );
@@ -760,7 +995,7 @@ fn label_collision_tracker_rolls_back_between_sibling_samples() {
     encode(
         &mut output,
         &registry,
-        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
     )
     .unwrap();
 

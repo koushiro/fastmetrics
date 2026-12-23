@@ -17,13 +17,29 @@ pub(super) fn u64(writer: &mut impl fmt::Write, value: u64) -> Result<()> {
 
 #[inline]
 pub(super) fn f32(writer: &mut impl fmt::Write, value: f32) -> Result<()> {
-    writer.write_str(zmij::Buffer::new().format(value))?;
+    if value.is_finite() {
+        writer.write_str(zmij::Buffer::new().format_finite(value))?;
+    } else if value.is_nan() {
+        writer.write_str("NaN")?;
+    } else if value.is_sign_positive() {
+        writer.write_str("+Inf")?;
+    } else {
+        writer.write_str("-Inf")?;
+    }
     Ok(())
 }
 
 #[inline]
 pub(super) fn f64(writer: &mut impl fmt::Write, value: f64) -> Result<()> {
-    writer.write_str(zmij::Buffer::new().format(value))?;
+    if value.is_finite() {
+        writer.write_str(zmij::Buffer::new().format_finite(value))?;
+    } else if value.is_nan() {
+        writer.write_str("NaN")?;
+    } else if value.is_sign_positive() {
+        writer.write_str("+Inf")?;
+    } else {
+        writer.write_str("-Inf")?;
+    }
     Ok(())
 }
 
@@ -75,7 +91,7 @@ pub(super) fn escaped_help(writer: &mut impl fmt::Write, mut help: &str) -> Resu
     Ok(())
 }
 
-pub(super) fn escaped_label_value(writer: &mut impl fmt::Write, mut value: &str) -> Result<()> {
+pub(super) fn escaped_quoted(writer: &mut impl fmt::Write, mut value: &str) -> Result<()> {
     while let Some(idx) = value.find(['\\', '\n', '"']) {
         let (head, tail) = value.split_at(idx);
         writer.write_str(head)?;

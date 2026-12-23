@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fmt::Write as _};
 
-use super::{EscapingScheme, config::NamePolicy};
+use super::{EscapingScheme, config::NamePolicy, write};
 use crate::{
     error::{Error, Result},
     registry::{is_legacy_label_name, is_legacy_metric_name},
@@ -47,12 +47,31 @@ impl NameKind {
     }
 }
 
+pub(super) fn needs_metric_name_quoting(name: &str, policy: NamePolicy) -> bool {
+    matches!(policy, NamePolicy::V1Escaping(EscapingScheme::AllowUtf8))
+        && !is_legacy_metric_name(name, true)
+}
+
 pub(super) fn escape_metric_name(name: &str, policy: NamePolicy) -> Result<Cow<'_, str>> {
     escape_name(name, policy, NameKind::Metric)
 }
 
 pub(super) fn escape_label_name(name: &str, policy: NamePolicy) -> Result<Cow<'_, str>> {
-    escape_name(name, policy, NameKind::Label)
+    let escaped = escape_name(name, policy, NameKind::Label)?;
+    if matches!(policy, NamePolicy::V1Escaping(EscapingScheme::AllowUtf8))
+        && !is_legacy_label_name(escaped.as_ref())
+    {
+        return Ok(Cow::Owned(quote_escaped_name(escaped.as_ref())));
+    }
+    Ok(escaped)
+}
+
+fn quote_escaped_name(name: &str) -> String {
+    let mut quoted = String::with_capacity(name.len() + 2);
+    quoted.push('"');
+    write::escaped_quoted(&mut quoted, name).expect("writing quoted name into String cannot fail");
+    quoted.push('"');
+    quoted
 }
 
 /// Resolves the base name used for a Counter's `_created` series by stripping a trailing `_total`
@@ -129,6 +148,10 @@ fn escape_dots(name: &str, kind: NameKind) -> Cow<'_, str> {
 }
 
 fn escape_values(name: &str, kind: NameKind) -> Cow<'_, str> {
+    if kind.is_legacy_name(name) && !name.starts_with("U__") {
+        return Cow::Borrowed(name);
+    }
+
     let mut escaped = String::with_capacity(name.len() + 8);
     escaped.push_str("U__");
 
