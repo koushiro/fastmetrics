@@ -83,7 +83,7 @@ fn bench_protobuf_encoding(c: &mut Criterion) {
                 });
             });
 
-            let id = format!("fastmetrics (prost/prometheus): {metric_id}");
+            let id = format!("fastmetrics (self/prometheus): {metric_id}");
             group.sample_size(100).bench_function(id, |b| {
                 use fastmetrics::format::protobuf::{ProtobufProfile, encode};
 

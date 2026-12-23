@@ -92,16 +92,8 @@ const fn metric_type_id(metric_type: MetricType) -> i32 {
     }
 }
 
-#[derive(Default)]
-struct Encoder {
-    output: Vec<u8>,
-    family: Vec<u8>,
-    name: String,
-    scratch: Scratch,
-}
-
-pub(super) fn encode(buffer: &mut impl prost::bytes::BufMut, registry: &Registry) -> Result<()> {
-    let mut encoder = Encoder::default();
+pub(super) fn encode(buffer: &mut impl bytes::BufMut, registry: &Registry) -> Result<()> {
+    let mut encoder = Encoder::with_capacity(registry.metrics.len());
     encoder.encode_registry(registry)?;
     let required = encoder.output.len();
     let remaining = buffer.remaining_mut();
@@ -115,7 +107,23 @@ pub(super) fn encode(buffer: &mut impl prost::bytes::BufMut, registry: &Registry
     Ok(())
 }
 
+struct Encoder {
+    output: Vec<u8>,
+    family: Vec<u8>,
+    name: String,
+    scratch: Scratch,
+}
+
 impl Encoder {
+    fn with_capacity(family_count: usize) -> Self {
+        Self {
+            output: Vec::with_capacity(family_count.saturating_mul(256)),
+            family: Vec::with_capacity(if family_count > 0 { 512 } else { 0 }),
+            name: String::new(),
+            scratch: Scratch::default(),
+        }
+    }
+
     fn encode_registry(&mut self, registry: &Registry) -> Result<()> {
         for (family_name, entry) in &registry.metrics {
             self.encode_family(family_name.as_ref(), entry)?;
@@ -152,12 +160,12 @@ impl Encoder {
         }
 
         self.scratch.labels.clear();
-        let mut label_writer = LabelWriter::new(
+        let mut label_encoder = LabelSetEncoder::new(
             &mut self.scratch.labels,
             tag::metric::LABEL,
             &mut self.scratch.label_value,
         );
-        entry.const_labels.as_ref().encode(&mut label_writer)?;
+        entry.const_labels.as_ref().encode(&mut label_encoder)?;
         metric.encode(&mut MetricEncoder {
             family: &mut self.family,
             scratch: &mut self.scratch,
@@ -243,12 +251,12 @@ impl MetricEncoder<'_> {
         f: impl FnOnce(&mut Self) -> Result<R>,
     ) -> Result<R> {
         let len = self.scratch.labels.len();
-        let mut writer = LabelWriter::new(
+        let mut encoder = LabelSetEncoder::new(
             &mut self.scratch.labels,
             tag::metric::LABEL,
             &mut self.scratch.label_value,
         );
-        let result = label_set.encode(&mut writer).and_then(|()| f(self));
+        let result = label_set.encode(&mut encoder).and_then(|()| f(self));
         self.scratch.labels.truncate(len);
         result
     }
@@ -329,6 +337,7 @@ fn write_metric(
     let timestamp_len =
         timestamp.map_or(0, |value| wire::int64_len(tag::metric::TIMESTAMP_MS, value));
     let metric_len = labels.len() + wire::message_len(tag, value_len) + timestamp_len;
+    family.reserve(wire::message_len(tag::family::METRIC, metric_len));
     wire::message_header(family, tag::family::METRIC, metric_len);
     family.extend_from_slice(labels);
     wire::message_header(family, tag, value_len);
@@ -476,8 +485,8 @@ fn encode_exemplar(
     exemplar: MetricExemplar<'_>,
 ) -> Result<()> {
     bytes.clear();
-    let mut writer = LabelWriter::new(bytes, tag::exemplar::LABEL, label_value);
-    exemplar.labels().encode(&mut writer)?;
+    let mut encoder = LabelSetEncoder::new(bytes, tag::exemplar::LABEL, label_value);
+    exemplar.labels().encode(&mut encoder)?;
     wire::double(bytes, tag::exemplar::VALUE, exemplar.value());
     if let Some(timestamp) = exemplar.timestamp() {
         wire::timestamp(bytes, tag::exemplar::TIMESTAMP, timestamp);
@@ -488,24 +497,25 @@ fn encode_exemplar(
 fn append_label(bytes: &mut Vec<u8>, field_tag: u32, name: &str, value: &str) {
     let len = wire::message_len(tag::label_pair::NAME, name.len())
         + wire::message_len(tag::label_pair::VALUE, value.len());
+    bytes.reserve(wire::message_len(field_tag, len));
     wire::message_header(bytes, field_tag, len);
     wire::string(bytes, tag::label_pair::NAME, name);
     wire::string(bytes, tag::label_pair::VALUE, value);
 }
 
-struct LabelWriter<'a> {
+struct LabelSetEncoder<'a> {
     bytes: &'a mut Vec<u8>,
     field_tag: u32,
     value_buf: &'a mut String,
 }
 
-impl<'a> LabelWriter<'a> {
+impl<'a> LabelSetEncoder<'a> {
     fn new(bytes: &'a mut Vec<u8>, field_tag: u32, value_buf: &'a mut String) -> Self {
         Self { bytes, field_tag, value_buf }
     }
 }
 
-impl encoder::LabelSetEncoder for LabelWriter<'_> {
+impl encoder::LabelSetEncoder for LabelSetEncoder<'_> {
     fn encode(&mut self, name: &str, value: &dyn EncodeLabelValue) -> Result<()> {
         if value.skip_encoding() {
             return Ok(());

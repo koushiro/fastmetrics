@@ -62,7 +62,7 @@ While working on this codebase, please remember:
 - Default features: `foldhash`.
 - Optional features:
   - `derive` – enables `fastmetrics-derive`.
-  - `protobuf` – protobuf via `prost`/`prost-build`.
+  - `protobuf` – enables protobuf encoding.
 - Avoid feature regressions: test with and without optional features when feasible.
 
 ## PR expectations

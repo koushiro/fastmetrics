@@ -1,4 +1,4 @@
-//! Prometheus protobuf exposition format using [prost](https://github.com/tokio-rs/prost) crate.
+//! Prometheus protobuf exposition format.
 
 mod encoder;
 #[cfg(test)]
@@ -13,7 +13,7 @@ use crate::{error::Result, registry::Registry};
 /// Grouped lazy metrics created via [`crate::metrics::lazy_group::LazyGroup`] automatically share
 /// a single cached sample for the duration of the encoding pass.
 pub fn encode(
-    buffer: &mut impl prost::bytes::BufMut,
+    buffer: &mut impl bytes::BufMut,
     registry: &Registry,
     profile: ProtobufProfile,
 ) -> Result<()> {

@@ -389,7 +389,7 @@ text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 100 metrics * 
 - measured: use [measured-prometheus-protobuf] for (prometheus) protobuf encoding
 - prometheus: use the [protobuf] crate for (prometheus) protobuf encoding
 - prometheus-client: use the [prost] crate for (prometheus) protobuf encoding
-- fastmetrics: use the [prost] crate for (prometheus) protobuf encoding
+- fastmetrics: self-implemented wire encoder for (prometheus) protobuf encoding
 
 [prost]: https://crates.io/crates/prost
 [protobuf]: https://crates.io/crates/protobuf
@@ -404,90 +404,90 @@ Each group of metrics includes a counter (u64) and a histogram.
 
 ```text
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 10 metrics * 100 times
-                        time:   [3.1256 ms 3.2799 ms 3.4163 ms]
+                        time:   [2.7898 ms 2.9457 ms 3.1185 ms]
 protobuf::encode/measured (self/prometheus): 10 metrics * 100 times
-                        time:   [48.416 µs 51.088 µs 55.838 µs]
+                        time:   [49.347 µs 50.863 µs 52.698 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 10 metrics * 100 times
-                        time:   [167.71 µs 169.22 µs 170.76 µs]
+                        time:   [169.89 µs 172.47 µs 175.33 µs]
 protobuf::encode/prometheus_client (prost/prometheus): 10 metrics * 100 times
-                        time:   [235.85 µs 237.67 µs 239.75 µs]
-protobuf::encode/fastmetrics (prost/prometheus): 10 metrics * 100 times
-                        time:   [69.142 µs 72.880 µs 78.347 µs]
+                        time:   [249.80 µs 260.04 µs 272.10 µs]
+protobuf::encode/fastmetrics (self/prometheus): 10 metrics * 100 times
+                        time:   [36.847 µs 37.097 µs 37.363 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 10 metrics * 1000 times
-                        time:   [8.7970 ms 9.0251 ms 9.3368 ms]
+                        time:   [8.2785 ms 8.4432 ms 8.6365 ms]
 protobuf::encode/measured (self/prometheus): 10 metrics * 1000 times
-                        time:   [52.844 µs 57.832 µs 67.078 µs]
+                        time:   [51.522 µs 51.905 µs 52.373 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 10 metrics * 1000 times
-                        time:   [189.72 µs 192.56 µs 195.87 µs]
+                        time:   [184.46 µs 189.78 µs 197.60 µs]
 protobuf::encode/prometheus_client (prost/prometheus): 10 metrics * 1000 times
-                        time:   [258.33 µs 260.77 µs 263.86 µs]
-protobuf::encode/fastmetrics (prost/prometheus): 10 metrics * 1000 times
-                        time:   [69.716 µs 70.171 µs 70.651 µs]
+                        time:   [251.03 µs 253.22 µs 255.76 µs]
+protobuf::encode/fastmetrics (self/prometheus): 10 metrics * 1000 times
+                        time:   [39.609 µs 39.892 µs 40.356 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 10 metrics * 10000 times
-                        time:   [9.5296 ms 9.6935 ms 10.043 ms]
+                        time:   [9.5146 ms 9.8860 ms 10.192 ms]
 protobuf::encode/measured (self/prometheus): 10 metrics * 10000 times
-                        time:   [51.452 µs 51.783 µs 52.196 µs]
+                        time:   [51.590 µs 51.776 µs 51.993 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 10 metrics * 10000 times
-                        time:   [185.40 µs 195.33 µs 209.12 µs]
+                        time:   [183.54 µs 185.55 µs 187.99 µs]
 protobuf::encode/prometheus_client (prost/prometheus): 10 metrics * 10000 times
-                        time:   [263.20 µs 268.57 µs 274.87 µs]
-protobuf::encode/fastmetrics (prost/prometheus): 10 metrics * 10000 times
-                        time:   [71.449 µs 72.460 µs 73.563 µs]
+                        time:   [259.08 µs 263.48 µs 268.87 µs]
+protobuf::encode/fastmetrics (self/prometheus): 10 metrics * 10000 times
+                        time:   [39.797 µs 39.936 µs 40.104 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 10 metrics * 100000 times
-                        time:   [10.024 ms 10.214 ms 10.480 ms]
+                        time:   [10.013 ms 10.240 ms 10.567 ms]
 protobuf::encode/measured (self/prometheus): 10 metrics * 100000 times
-                        time:   [51.734 µs 53.513 µs 56.448 µs]
+                        time:   [51.588 µs 52.074 µs 52.982 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 10 metrics * 100000 times
-                        time:   [182.82 µs 184.19 µs 185.51 µs]
+                        time:   [182.15 µs 182.94 µs 183.82 µs]
 protobuf::encode/prometheus_client (prost/prometheus): 10 metrics * 100000 times
-                        time:   [260.54 µs 263.43 µs 267.13 µs]
-protobuf::encode/fastmetrics (prost/prometheus): 10 metrics * 100000 times
-                        time:   [71.123 µs 78.481 µs 89.363 µs]
+                        time:   [260.68 µs 262.67 µs 264.87 µs]
+protobuf::encode/fastmetrics (self/prometheus): 10 metrics * 100000 times
+                        time:   [40.814 µs 41.023 µs 41.276 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 100 metrics * 100 times
-                        time:   [32.732 ms 33.429 ms 34.043 ms]
+                        time:   [31.516 ms 32.423 ms 33.406 ms]
 protobuf::encode/measured (self/prometheus): 100 metrics * 100 times
-                        time:   [490.65 µs 502.76 µs 524.08 µs]
+                        time:   [489.04 µs 491.47 µs 494.07 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 100 metrics * 100 times
-                        time:   [1.8819 ms 1.9075 ms 1.9333 ms]
+                        time:   [1.8484 ms 1.8662 ms 1.8935 ms]
 protobuf::encode/prometheus_client (prost/prometheus): 100 metrics * 100 times
-                        time:   [2.5404 ms 2.5705 ms 2.6122 ms]
-protobuf::encode/fastmetrics (prost/prometheus): 100 metrics * 100 times
-                        time:   [629.03 µs 631.88 µs 634.94 µs]
+                        time:   [2.6046 ms 2.6219 ms 2.6402 ms]
+protobuf::encode/fastmetrics (self/prometheus): 100 metrics * 100 times
+                        time:   [358.20 µs 361.15 µs 364.84 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 100 metrics * 1000 times
-                        time:   [85.048 ms 85.395 ms 85.941 ms]
+                        time:   [84.480 ms 84.884 ms 85.314 ms]
 protobuf::encode/measured (self/prometheus): 100 metrics * 1000 times
-                        time:   [519.36 µs 523.48 µs 530.15 µs]
+                        time:   [521.77 µs 523.53 µs 525.55 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 100 metrics * 1000 times
-                        time:   [2.0087 ms 2.0266 ms 2.0461 ms]
+                        time:   [2.0016 ms 2.0259 ms 2.0578 ms]
 protobuf::encode/prometheus_client (prost/prometheus): 100 metrics * 1000 times
-                        time:   [2.7410 ms 2.7626 ms 2.7870 ms]
-protobuf::encode/fastmetrics (prost/prometheus): 100 metrics * 1000 times
-                        time:   [678.21 µs 685.98 µs 696.64 µs]
+                        time:   [2.7701 ms 2.7981 ms 2.8319 ms]
+protobuf::encode/fastmetrics (self/prometheus): 100 metrics * 1000 times
+                        time:   [384.60 µs 388.48 µs 393.27 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 100 metrics * 10000 times
-                        time:   [97.758 ms 101.59 ms 108.70 ms]
+                        time:   [98.133 ms 99.023 ms 99.769 ms]
 protobuf::encode/measured (self/prometheus): 100 metrics * 10000 times
-                        time:   [518.62 µs 520.83 µs 523.30 µs]
+                        time:   [524.27 µs 526.42 µs 528.93 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 100 metrics * 10000 times
-                        time:   [1.9861 ms 2.0069 ms 2.0316 ms]
+                        time:   [2.0247 ms 2.0442 ms 2.0656 ms]
 protobuf::encode/prometheus_client (prost/prometheus): 100 metrics * 10000 times
-                        time:   [2.7768 ms 2.7935 ms 2.8132 ms]
-protobuf::encode/fastmetrics (prost/prometheus): 100 metrics * 10000 times
-                        time:   [673.97 µs 676.97 µs 680.44 µs]
+                        time:   [2.8433 ms 2.8724 ms 2.9140 ms]
+protobuf::encode/fastmetrics (self/prometheus): 100 metrics * 10000 times
+                        time:   [384.41 µs 386.29 µs 388.59 µs]
 
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 100 metrics * 100000 times
-                        time:   [107.02 ms 109.40 ms 113.25 ms]
+                        time:   [105.82 ms 106.58 ms 108.09 ms]
 protobuf::encode/measured (self/prometheus): 100 metrics * 100000 times
-                        time:   [525.66 µs 530.39 µs 536.31 µs]
+                        time:   [526.25 µs 529.02 µs 532.12 µs]
 protobuf::encode/prometheus (protobuf/prometheus): 100 metrics * 100000 times
-                        time:   [2.0562 ms 2.0899 ms 2.1314 ms]
+                        time:   [2.0213 ms 2.0420 ms 2.0683 ms]
 protobuf::encode/prometheus_client (prost/prometheus): 100 metrics * 100000 times
-                        time:   [2.8434 ms 2.8825 ms 2.9280 ms]
-protobuf::encode/fastmetrics (prost/prometheus): 100 metrics * 100000 times
-                        time:   [679.88 µs 692.30 µs 710.77 µs]
+                        time:   [2.9113 ms 2.9436 ms 2.9842 ms]
+protobuf::encode/fastmetrics (self/prometheus): 100 metrics * 100000 times
+                        time:   [394.00 µs 398.19 µs 404.22 µs]
 ```
