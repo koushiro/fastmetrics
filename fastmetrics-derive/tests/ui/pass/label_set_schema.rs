@@ -24,7 +24,7 @@ struct EmptyLabels {
 }
 
 #[derive(LabelSetSchema)]
-struct GenericLabels<T: fastmetrics::raw::LabelSetSchema> {
+struct GenericLabels<T> {
     base: &'static str,
     #[label(flatten)]
     extra: T,

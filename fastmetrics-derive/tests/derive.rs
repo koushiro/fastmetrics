@@ -34,7 +34,7 @@ struct EmptyLabels {
 
 #[allow(dead_code)]
 #[derive(LabelSetSchema)]
-struct GenericLabels<T: LabelSetSchema> {
+struct GenericLabels<T> {
     base: &'static str,
     #[label(flatten)]
     extra: T,
@@ -322,6 +322,115 @@ fn cfg_attributes_are_forwarded_across_all_derives() {
             # TYPE requests counter
             # HELP requests Active family
             requests_total{status="Active"} 1
+            # EOF
+        "#}
+    );
+}
+
+#[test]
+fn generic_structs_infer_field_trait_bounds() {
+    use std::marker::PhantomData;
+
+    #[derive(Clone, Eq, PartialEq, Hash)]
+    struct NotALabel;
+
+    mod visibility {
+        #[derive(Clone, Eq, PartialEq, Hash, fastmetrics_derive::EncodeLabelValue)]
+        struct PrivateInner(u16);
+
+        #[derive(Clone, Eq, PartialEq, Hash, fastmetrics_derive::EncodeLabelValue)]
+        pub struct PublicWrapper(PrivateInner);
+
+        impl PublicWrapper {
+            pub fn new(code: u16) -> Self {
+                Self(PrivateInner(code))
+            }
+        }
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+    struct GenericWrapper<T>(T);
+
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct GenericExtra<T> {
+        region: T,
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct GenericLabelSet<'a, V, E, Unused> {
+        method: &'a str,
+        code: V,
+        optional: Option<V>,
+        #[label(flatten)]
+        extra: E,
+        #[label(skip)]
+        _marker: PhantomData<Unused>,
+    }
+
+    #[derive(Register)]
+    struct GenericSub<M> {
+        /// Sub metric
+        inner: M,
+    }
+
+    #[derive(Register)]
+    struct GenericMetrics<M, S, Unused> {
+        /// Primary metric
+        primary: M,
+        #[register(subsystem = "sub")]
+        sub: S,
+        #[register(skip)]
+        _marker: PhantomData<Unused>,
+    }
+
+    assert_eq!(
+        collect_names::<GenericLabelSet<'_, GenericWrapper<u16>, GenericExtra<&str>, NotALabel>>(),
+        ["method", "code", "optional", "region"]
+    );
+
+    let mut registry = Registry::default();
+    let metrics = GenericMetrics::<
+        Family<
+            GenericLabelSet<
+                'static,
+                visibility::PublicWrapper,
+                GenericExtra<&'static str>,
+                NotALabel,
+            >,
+            Counter,
+        >,
+        GenericSub<Counter>,
+        NotALabel,
+    > {
+        primary: Family::default(),
+        sub: GenericSub { inner: Counter::default() },
+        _marker: PhantomData,
+    };
+    metrics.register(&mut registry).unwrap();
+
+    metrics.primary.with_or_new(
+        &GenericLabelSet {
+            method: "GET",
+            code: visibility::PublicWrapper::new(200),
+            optional: None,
+            extra: GenericExtra { region: "us" },
+            _marker: PhantomData,
+        },
+        |c| c.inc(),
+    );
+    metrics.sub.inner.inc_by(5);
+
+    let mut output = String::new();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE primary counter
+            # HELP primary Primary metric
+            primary_total{method="GET",code="200",region="us"} 1
+            # TYPE sub_inner counter
+            # HELP sub_inner Sub metric
+            sub_inner_total 5
             # EOF
         "#}
     );

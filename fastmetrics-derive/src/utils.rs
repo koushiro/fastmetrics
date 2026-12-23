@@ -1,6 +1,11 @@
+use std::collections::HashSet;
+
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Attribute, DeriveInput, Expr, ExprLit, Ident, Lit, LitStr, Result, ext::IdentExt as _};
+use syn::{
+    Attribute, DeriveInput, Expr, ExprLit, GenericArgument, GenericParam, Generics, Ident, Lit,
+    LitStr, Path, PathArguments, Result, ReturnType, Type, TypeParamBound, ext::IdentExt as _,
+};
 
 /// Returns the identifier name with any raw-identifier prefix (`r#`) removed.
 pub fn unraw_ident(ident: &Ident) -> String {
@@ -11,6 +16,82 @@ pub fn unraw_ident(ident: &Ident) -> String {
 /// and enum variants.
 pub fn cfg_attributes(attrs: &[Attribute]) -> Vec<&Attribute> {
     attrs.iter().filter(|attr| attr.path().is_ident("cfg")).collect()
+}
+
+/// Collects all generic type parameter identifiers declared on an item.
+pub fn generic_type_params(generics: &Generics) -> HashSet<&Ident> {
+    generics
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            GenericParam::Type(ty) => Some(&ty.ident),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Returns `true` if `ty` references any generic type parameter in `params`.
+pub fn type_uses_params(ty: &Type, params: &HashSet<&Ident>) -> bool {
+    if params.is_empty() {
+        return false;
+    }
+
+    match ty {
+        Type::Path(type_path) => {
+            if let Some(qself) = &type_path.qself
+                && type_uses_params(&qself.ty, params)
+            {
+                return true;
+            }
+            if type_path.qself.is_none()
+                && type_path.path.leading_colon.is_none()
+                && let Some(first) = type_path.path.segments.first()
+                && params.contains(&first.ident)
+            {
+                return true;
+            }
+            path_uses_params(&type_path.path, params)
+        },
+        Type::Reference(ty_ref) => type_uses_params(&ty_ref.elem, params),
+        Type::Array(ty_arr) => type_uses_params(&ty_arr.elem, params),
+        Type::Slice(ty_slice) => type_uses_params(&ty_slice.elem, params),
+        Type::Tuple(ty_tuple) => ty_tuple.elems.iter().any(|elem| type_uses_params(elem, params)),
+        Type::Paren(ty_paren) => type_uses_params(&ty_paren.elem, params),
+        Type::Group(ty_group) => type_uses_params(&ty_group.elem, params),
+        Type::Ptr(ty_ptr) => type_uses_params(&ty_ptr.elem, params),
+        Type::ImplTrait(impl_trait) => impl_trait.bounds.iter().any(|bound| match bound {
+            TypeParamBound::Trait(trait_bound) => path_uses_params(&trait_bound.path, params),
+            _ => false,
+        }),
+        Type::TraitObject(trait_obj) => trait_obj.bounds.iter().any(|bound| match bound {
+            TypeParamBound::Trait(trait_bound) => path_uses_params(&trait_bound.path, params),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+fn path_uses_params(path: &Path, params: &HashSet<&Ident>) -> bool {
+    path.segments.iter().any(|seg| match &seg.arguments {
+        PathArguments::None => false,
+        PathArguments::AngleBracketed(args) => args.args.iter().any(|arg| match arg {
+            GenericArgument::Type(ty) => type_uses_params(ty, params),
+            GenericArgument::AssocType(assoc) => type_uses_params(&assoc.ty, params),
+            GenericArgument::Constraint(constraint) => {
+                constraint.bounds.iter().any(|bound| match bound {
+                    TypeParamBound::Trait(trait_bound) => {
+                        path_uses_params(&trait_bound.path, params)
+                    },
+                    _ => false,
+                })
+            },
+            _ => false,
+        }),
+        PathArguments::Parenthesized(args) => {
+            args.inputs.iter().any(|arg| type_uses_params(&arg.ty, params))
+                || matches!(&args.output, ReturnType::Type(_, ty) if type_uses_params(ty, params))
+        },
+    })
 }
 
 /// Wraps the impl block in a "dummy const"
