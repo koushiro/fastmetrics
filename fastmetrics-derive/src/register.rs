@@ -2,14 +2,15 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{
     Attribute, Data, DeriveInput, Error, Expr, ExprLit, Field, Fields, FieldsNamed, Lit, LitStr,
-    Meta, MetaNameValue, Path, Result, Token, punctuated::Punctuated,
+    Meta, MetaNameValue, Path, Result, Token, parse_quote, punctuated::Punctuated,
 };
 
-use crate::utils::{StringValue, cfg_attributes, unraw_ident, wrap_in_const};
+use crate::utils::{
+    StringValue, cfg_attributes, generic_params, type_uses_params, unraw_ident, wrap_in_const,
+};
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
     // Only works for structs with named fields
     let fields = match &input.data {
@@ -26,12 +27,37 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         },
     };
 
+    let parsed_fields = fields
+        .iter()
+        .map(|field| Ok((field, FieldAttributes::parse(field)?)))
+        .collect::<Result<Vec<_>>>()?;
+
+    let params = generic_params(&input.generics);
+    let mut generics = input.generics.clone();
+    for (field, field_attrs) in &parsed_fields {
+        if field_attrs.register.skip || !type_uses_params(&field.ty, &params) {
+            continue;
+        }
+        let ty = &field.ty;
+        if field_attrs.register.flatten || field_attrs.register.subsystem.is_some() {
+            generics
+                .make_where_clause()
+                .predicates
+                .push(parse_quote!(#ty: ::fastmetrics::registry::Register));
+        } else {
+            generics
+                .make_where_clause()
+                .predicates
+                .push(parse_quote!(#ty: ::fastmetrics::registry::Metric + ::core::clone::Clone));
+        }
+    }
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+
     // Generate register code for each field
-    let register_stmts = fields
-        .into_iter()
-        .map(|field| {
+    let register_stmts = parsed_fields
+        .iter()
+        .map(|(field, field_attrs)| {
             let field_ident = field.ident.as_ref().expect("fields must be named");
-            let field_attrs = FieldAttributes::parse(field)?;
             let cfg_attrs = cfg_attributes(&field.attrs);
 
             // #[register(skip)] -> no encoding for this field

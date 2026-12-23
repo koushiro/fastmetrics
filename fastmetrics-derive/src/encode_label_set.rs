@@ -1,15 +1,14 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DeriveInput, Error, Fields, FieldsNamed, Result};
+use syn::{Data, DeriveInput, Error, Fields, FieldsNamed, Result, parse_quote};
 
 use crate::{
     label_attributes::LabelAttributes,
-    utils::{cfg_attributes, unraw_ident, wrap_in_const},
+    utils::{cfg_attributes, generic_params, type_uses_params, unraw_ident, wrap_in_const},
 };
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
-    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
     // Only works for structs with named fields
     let fields = match &input.data {
@@ -32,6 +31,27 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         .iter()
         .map(|field| Ok((field, LabelAttributes::parse(field)?)))
         .collect::<Result<Vec<_>>>()?;
+
+    let params = generic_params(&input.generics);
+    let mut generics = input.generics.clone();
+    for (field, attrs) in &parsed_fields {
+        if attrs.label.skip || !type_uses_params(&field.ty, &params) {
+            continue;
+        }
+        let ty = &field.ty;
+        if attrs.label.flatten {
+            generics
+                .make_where_clause()
+                .predicates
+                .push(parse_quote!(#ty: ::fastmetrics::encoder::EncodeLabelSet));
+        } else {
+            generics
+                .make_where_clause()
+                .predicates
+                .push(parse_quote!(#ty: ::fastmetrics::encoder::EncodeLabelValue));
+        }
+    }
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
     let encode_stmts = parsed_fields
         .iter()
