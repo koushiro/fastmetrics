@@ -65,8 +65,9 @@ cfg_if::cfg_if! {
 /// }
 ///
 /// impl LabelSetSchema for HttpLabels {
-///     fn names() -> Option<&'static [&'static str]> {
-///         Some(&["method", "status"])
+///     fn for_each_name(f: &mut dyn FnMut(&str)) {
+///         f("method");
+///         f("status");
 ///     }
 /// }
 ///
@@ -166,8 +167,9 @@ impl<LS, M, S> Family<LS, M, S> {
     /// }
     ///
     /// impl LabelSetSchema for Labels {
-    ///     fn names() -> Option<&'static [&'static str]> {
-    ///         Some(&["region", "status"])
+    ///     fn for_each_name(f: &mut dyn FnMut(&str)) {
+    ///         f("region");
+    ///         f("status");
     ///     }
     /// }
     ///
@@ -211,8 +213,8 @@ impl<LS, M, S> Family<LS, M, S> {
     /// }
     ///
     /// impl LabelSetSchema for Labels {
-    ///     fn names() -> Option<&'static [&'static str]> {
-    ///         Some(&["method"])
+    ///     fn for_each_name(f: &mut dyn FnMut(&str)) {
+    ///         f("method");
     ///     }
     /// }
     ///
@@ -291,8 +293,9 @@ impl<LS, M, S> Family<LS, M, S> {
     /// }
     ///
     /// impl LabelSetSchema for Labels {
-    ///     fn names() -> Option<&'static [&'static str]> {
-    ///         Some(&["method", "status"])
+    ///     fn for_each_name(f: &mut dyn FnMut(&str)) {
+    ///         f("method");
+    ///         f("status");
     ///     }
     /// }
     ///
@@ -373,8 +376,9 @@ impl<LS, M, S> Family<LS, M, S> {
     /// }
     ///
     /// impl LabelSetSchema for Labels {
-    ///     fn names() -> Option<&'static [&'static str]> {
-    ///         Some(&["method", "status"])
+    ///     fn for_each_name(f: &mut dyn FnMut(&str)) {
+    ///         f("method");
+    ///         f("status");
     ///     }
     /// }
     ///
@@ -501,8 +505,10 @@ mod tests {
     }
 
     impl LabelSetSchema for Labels {
-        fn names() -> Option<&'static [&'static str]> {
-            Some(&["method", "status", "error"])
+        fn for_each_name(f: &mut dyn FnMut(&str)) {
+            f("method");
+            f("status");
+            f("error");
         }
     }
 

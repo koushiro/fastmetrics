@@ -379,26 +379,40 @@ impl Registry {
         }
 
         let mut variable_label_names = HashSet::new();
-        if let Some(names) = <M::LabelSet as LabelSetSchema>::names() {
-            for name in names.iter().copied() {
-                if let Err(err) = validate_label_name_with_rule(name, self.name_rule) {
-                    return Err(Error::invalid(err.to_string()).with_context("label", name));
-                }
-
-                if let Some(reason) = reserved_label_reason(name) {
-                    return Err(Error::invalid(reason).with_context("label", name));
-                }
-
-                if const_label_names.contains(name) {
-                    return Err(Error::invalid("label name conflicts with a constant label")
-                        .with_context("label", name));
-                }
-
-                if !variable_label_names.insert(name) {
-                    return Err(Error::invalid("duplicate label name in variable labels")
-                        .with_context("label", name));
-                }
+        let mut validation_error = None;
+        <M::LabelSet as LabelSetSchema>::for_each_name(&mut |name| {
+            if validation_error.is_some() {
+                return;
             }
+
+            if let Err(err) = validate_label_name_with_rule(name, self.name_rule) {
+                validation_error =
+                    Some(Error::invalid(err.to_string()).with_context("label", name));
+                return;
+            }
+
+            if let Some(reason) = reserved_label_reason(name) {
+                validation_error = Some(Error::invalid(reason).with_context("label", name));
+                return;
+            }
+
+            if const_label_names.contains(name) {
+                validation_error = Some(
+                    Error::invalid("label name conflicts with a constant label")
+                        .with_context("label", name),
+                );
+                return;
+            }
+
+            if !variable_label_names.insert(name.to_owned()) {
+                validation_error = Some(
+                    Error::invalid("duplicate label name in variable labels")
+                        .with_context("label", name),
+                );
+            }
+        });
+        if let Some(err) = validation_error {
+            return Err(err);
         }
 
         // 3. Build canonical family name and check name / sample-suffix collisions

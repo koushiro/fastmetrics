@@ -592,8 +592,9 @@ fn v1_dots_rejects_family_label_name_collisions_after_escaping() {
     }
 
     impl LabelSetSchema for CollisionLabels {
-        fn names() -> Option<&'static [&'static str]> {
-            Some(&["a-b", "a/b"])
+        fn for_each_name(f: &mut dyn FnMut(&str)) {
+            f("a-b");
+            f("a/b");
         }
     }
 
@@ -783,8 +784,9 @@ fn skipped_optional_labels_do_not_emit_stray_commas_or_empty_braces() {
     }
 
     impl LabelSetSchema for OptionalLabels {
-        fn names() -> Option<&'static [&'static str]> {
-            Some(&["first", "second"])
+        fn for_each_name(f: &mut dyn FnMut(&str)) {
+            f("first");
+            f("second");
         }
     }
 
@@ -851,8 +853,8 @@ fn family_preserves_child_metric_timestamps() {
     struct KindLabel(&'static str);
 
     impl LabelSetSchema for KindLabel {
-        fn names() -> Option<&'static [&'static str]> {
-            Some(&["kind"])
+        fn for_each_name(f: &mut dyn FnMut(&str)) {
+            f("kind");
         }
     }
 
