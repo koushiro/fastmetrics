@@ -6,7 +6,7 @@ use syn::{
 };
 
 use crate::utils::{
-    StringValue, cfg_attributes, generic_type_params, type_uses_params, unraw_ident, wrap_in_const,
+    StringValue, cfg_attributes, generic_params, type_uses_params, unraw_ident, wrap_in_const,
 };
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
@@ -32,10 +32,10 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         .map(|field| Ok((field, FieldAttributes::parse(field)?)))
         .collect::<Result<Vec<_>>>()?;
 
-    let type_params = generic_type_params(&input.generics);
+    let params = generic_params(&input.generics);
     let mut generics = input.generics.clone();
     for (field, field_attrs) in &parsed_fields {
-        if field_attrs.register.skip || !type_uses_params(&field.ty, &type_params) {
+        if field_attrs.register.skip || !type_uses_params(&field.ty, &params) {
             continue;
         }
         let ty = &field.ty;

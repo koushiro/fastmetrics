@@ -435,3 +435,61 @@ fn generic_structs_infer_field_trait_bounds() {
         "#}
     );
 }
+
+#[test]
+fn const_and_lifetime_generic_structs_infer_conditional_bounds() {
+    use fastmetrics::encoder::LabelValueEncoder;
+
+    #[derive(Clone, Eq, PartialEq, Hash)]
+    struct ConstInner<const N: usize>;
+
+    impl fastmetrics::encoder::EncodeLabelValue for ConstInner<1> {
+        fn encode(&self, encoder: &mut dyn LabelValueEncoder) -> fastmetrics::error::Result<()> {
+            encoder.encode_str("one")
+        }
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash)]
+    struct StaticOnly<'a>(&'a str);
+
+    impl fastmetrics::encoder::EncodeLabelValue for StaticOnly<'static> {
+        fn encode(&self, encoder: &mut dyn LabelValueEncoder) -> fastmetrics::error::Result<()> {
+            encoder.encode_str(self.0)
+        }
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+    struct ConstWrapper<const N: usize>(ConstInner<N>);
+
+    #[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+    struct LifetimeWrapper<'a>(StaticOnly<'a>);
+
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct ConditionalLabels<'a, const N: usize> {
+        num: ConstWrapper<N>,
+        tag: LifetimeWrapper<'a>,
+    }
+
+    let mut registry = Registry::default();
+    let family = Family::<ConditionalLabels<'static, 1>, Counter>::default();
+    registry.register("cond", "Conditional", family.clone()).unwrap();
+    family.with_or_new(
+        &ConditionalLabels {
+            num: ConstWrapper(ConstInner::<1>),
+            tag: LifetimeWrapper(StaticOnly("ok")),
+        },
+        |c| c.inc(),
+    );
+
+    let mut output = String::new();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE cond counter
+            # HELP cond Conditional
+            cond_total{num="one",tag="ok"} 1
+            # EOF
+        "#}
+    );
+}

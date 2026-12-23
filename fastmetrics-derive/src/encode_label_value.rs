@@ -2,9 +2,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Error, Fields, Result, parse_quote};
 
-use crate::utils::{
-    cfg_attributes, generic_type_params, type_uses_params, unraw_ident, wrap_in_const,
-};
+use crate::utils::{cfg_attributes, generic_params, type_uses_params, unraw_ident, wrap_in_const};
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
@@ -58,9 +56,9 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         Data::Struct(data_struct) => match &data_struct.fields {
             Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
                 let field_ty = &fields.unnamed[0].ty;
-                let type_params = generic_type_params(&input.generics);
+                let params = generic_params(&input.generics);
                 let mut generics_with_bound = input.generics.clone();
-                if type_uses_params(field_ty, &type_params) {
+                if type_uses_params(field_ty, &params) {
                     generics_with_bound
                         .make_where_clause()
                         .predicates

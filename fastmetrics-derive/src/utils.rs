@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
-use proc_macro2::TokenStream;
-use quote::quote;
+use proc_macro2::{TokenStream, TokenTree};
+use quote::{ToTokens as _, quote};
 use syn::{
     Attribute, DeriveInput, Expr, ExprLit, GenericArgument, GenericParam, Generics, Ident, Lit,
     LitStr, Path, PathArguments, Result, ReturnType, Type, TypeParamBound, ext::IdentExt as _,
@@ -18,20 +18,40 @@ pub fn cfg_attributes(attrs: &[Attribute]) -> Vec<&Attribute> {
     attrs.iter().filter(|attr| attr.path().is_ident("cfg")).collect()
 }
 
-/// Collects all generic type parameter identifiers declared on an item.
-pub fn generic_type_params(generics: &Generics) -> HashSet<&Ident> {
-    generics
-        .params
-        .iter()
-        .filter_map(|param| match param {
-            GenericParam::Type(ty) => Some(&ty.ident),
-            _ => None,
-        })
-        .collect()
+/// Generic parameter identifiers declared on an item (types, consts, and lifetimes).
+pub struct GenericParams<'a> {
+    types_and_consts: HashSet<&'a Ident>,
+    lifetimes: HashSet<&'a Ident>,
 }
 
-/// Returns `true` if `ty` references any generic type parameter in `params`.
-pub fn type_uses_params(ty: &Type, params: &HashSet<&Ident>) -> bool {
+impl GenericParams<'_> {
+    fn is_empty(&self) -> bool {
+        self.types_and_consts.is_empty() && self.lifetimes.is_empty()
+    }
+}
+
+/// Collects all generic parameter identifiers (type, const, and lifetime) declared on an item.
+pub fn generic_params(generics: &Generics) -> GenericParams<'_> {
+    let mut types_and_consts = HashSet::new();
+    let mut lifetimes = HashSet::new();
+    for param in &generics.params {
+        match param {
+            GenericParam::Type(ty) => {
+                types_and_consts.insert(&ty.ident);
+            },
+            GenericParam::Const(c) => {
+                types_and_consts.insert(&c.ident);
+            },
+            GenericParam::Lifetime(lt) => {
+                lifetimes.insert(&lt.lifetime.ident);
+            },
+        }
+    }
+    GenericParams { types_and_consts, lifetimes }
+}
+
+/// Returns `true` if `ty` references any generic parameter (type, const, or lifetime) in `params`.
+pub fn type_uses_params(ty: &Type, params: &GenericParams<'_>) -> bool {
     if params.is_empty() {
         return false;
     }
@@ -46,44 +66,48 @@ pub fn type_uses_params(ty: &Type, params: &HashSet<&Ident>) -> bool {
             if type_path.qself.is_none()
                 && type_path.path.leading_colon.is_none()
                 && let Some(first) = type_path.path.segments.first()
-                && params.contains(&first.ident)
+                && params.types_and_consts.contains(&first.ident)
             {
                 return true;
             }
             path_uses_params(&type_path.path, params)
         },
-        Type::Reference(ty_ref) => type_uses_params(&ty_ref.elem, params),
-        Type::Array(ty_arr) => type_uses_params(&ty_arr.elem, params),
+        Type::Reference(ty_ref) => {
+            ty_ref.lifetime.as_ref().is_some_and(|lt| params.lifetimes.contains(&lt.ident))
+                || type_uses_params(&ty_ref.elem, params)
+        },
+        Type::Array(ty_arr) => {
+            type_uses_params(&ty_arr.elem, params)
+                || tokens_use_params(ty_arr.len.to_token_stream(), params)
+        },
         Type::Slice(ty_slice) => type_uses_params(&ty_slice.elem, params),
         Type::Tuple(ty_tuple) => ty_tuple.elems.iter().any(|elem| type_uses_params(elem, params)),
         Type::Paren(ty_paren) => type_uses_params(&ty_paren.elem, params),
         Type::Group(ty_group) => type_uses_params(&ty_group.elem, params),
         Type::Ptr(ty_ptr) => type_uses_params(&ty_ptr.elem, params),
-        Type::ImplTrait(impl_trait) => impl_trait.bounds.iter().any(|bound| match bound {
-            TypeParamBound::Trait(trait_bound) => path_uses_params(&trait_bound.path, params),
-            _ => false,
-        }),
-        Type::TraitObject(trait_obj) => trait_obj.bounds.iter().any(|bound| match bound {
-            TypeParamBound::Trait(trait_bound) => path_uses_params(&trait_bound.path, params),
-            _ => false,
-        }),
+        Type::ImplTrait(impl_trait) => {
+            impl_trait.bounds.iter().any(|bound| bound_uses_params(bound, params))
+        },
+        Type::TraitObject(trait_obj) => {
+            trait_obj.bounds.iter().any(|bound| bound_uses_params(bound, params))
+        },
         _ => false,
     }
 }
 
-fn path_uses_params(path: &Path, params: &HashSet<&Ident>) -> bool {
+fn path_uses_params(path: &Path, params: &GenericParams<'_>) -> bool {
     path.segments.iter().any(|seg| match &seg.arguments {
         PathArguments::None => false,
         PathArguments::AngleBracketed(args) => args.args.iter().any(|arg| match arg {
             GenericArgument::Type(ty) => type_uses_params(ty, params),
+            GenericArgument::Lifetime(lt) => params.lifetimes.contains(&lt.ident),
+            GenericArgument::Const(expr) => tokens_use_params(expr.to_token_stream(), params),
             GenericArgument::AssocType(assoc) => type_uses_params(&assoc.ty, params),
+            GenericArgument::AssocConst(assoc) => {
+                tokens_use_params(assoc.value.to_token_stream(), params)
+            },
             GenericArgument::Constraint(constraint) => {
-                constraint.bounds.iter().any(|bound| match bound {
-                    TypeParamBound::Trait(trait_bound) => {
-                        path_uses_params(&trait_bound.path, params)
-                    },
-                    _ => false,
-                })
+                constraint.bounds.iter().any(|bound| bound_uses_params(bound, params))
             },
             _ => false,
         }),
@@ -91,6 +115,22 @@ fn path_uses_params(path: &Path, params: &HashSet<&Ident>) -> bool {
             args.inputs.iter().any(|arg| type_uses_params(&arg.ty, params))
                 || matches!(&args.output, ReturnType::Type(_, ty) if type_uses_params(ty, params))
         },
+    })
+}
+
+fn bound_uses_params(bound: &TypeParamBound, params: &GenericParams<'_>) -> bool {
+    match bound {
+        TypeParamBound::Trait(trait_bound) => path_uses_params(&trait_bound.path, params),
+        TypeParamBound::Lifetime(lt) => params.lifetimes.contains(&lt.ident),
+        _ => false,
+    }
+}
+
+fn tokens_use_params(tokens: TokenStream, params: &GenericParams<'_>) -> bool {
+    tokens.into_iter().any(|tt| match tt {
+        TokenTree::Ident(ident) => params.types_and_consts.contains(&ident),
+        TokenTree::Group(group) => tokens_use_params(group.stream(), params),
+        _ => false,
     })
 }
 
