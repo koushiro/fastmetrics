@@ -3,7 +3,9 @@ use std::{borrow::Cow, fmt, time::Duration};
 use super::{
     collision,
     config::{NamePolicy, ProfileConfig},
-    names::{counter_created_base_name, escape_label_name, escape_metric_name},
+    names::{
+        counter_created_base_name, escape_label_name, escape_metric_name, needs_metric_name_quoting,
+    },
     write,
 };
 use crate::{
@@ -95,6 +97,8 @@ where
 
         let metadata = &entry.metadata;
         let metric_name = escape_metric_name(canonical_metric_name, self.config.name_policy)?;
+        let quote_metric_name =
+            needs_metric_name_quoting(metric_name.as_ref(), self.config.name_policy);
         let ty = metric_type_name(metadata.metric_type(), self.config.prometheus_type_compat)?;
 
         // Pre-encode const_labels once for the whole family into `scratch.labels`.
@@ -113,15 +117,16 @@ where
             entry.const_labels.as_ref().encode(&mut encoder)?;
         }
 
-        self.encode_type(metric_name.as_ref(), ty)?;
-        self.encode_help(metric_name.as_ref(), metadata.help())?;
-        self.encode_unit(metric_name.as_ref(), metadata.unit())?;
+        self.encode_type(metric_name.as_ref(), quote_metric_name, ty)?;
+        self.encode_help(metric_name.as_ref(), quote_metric_name, metadata.help())?;
+        self.encode_unit(metric_name.as_ref(), quote_metric_name, metadata.unit())?;
 
         metric.encode(&mut MetricEncoder {
             writer: self.writer,
             scratch: &mut self.scratch,
             metric_name: metric_name.as_ref(),
             canonical_metric_name,
+            quote_metric_name,
             metric_type: metadata.metric_type(),
             config: self.config,
             check_label_collisions,
@@ -130,9 +135,9 @@ where
     }
 
     #[inline]
-    fn encode_type(&mut self, metric_name: &str, ty: &str) -> Result<()> {
+    fn encode_type(&mut self, metric_name: &str, quoted: bool, ty: &str) -> Result<()> {
         self.writer.write_str("# TYPE ")?;
-        self.writer.write_str(metric_name)?;
+        self.write_metric_name(metric_name, quoted)?;
         self.writer.write_str(" ")?;
         self.writer.write_str(ty)?;
         self.writer.write_str("\n")?;
@@ -140,9 +145,9 @@ where
     }
 
     #[inline]
-    fn encode_help(&mut self, metric_name: &str, help: &str) -> Result<()> {
+    fn encode_help(&mut self, metric_name: &str, quoted: bool, help: &str) -> Result<()> {
         self.writer.write_str("# HELP ")?;
-        self.writer.write_str(metric_name)?;
+        self.write_metric_name(metric_name, quoted)?;
         self.writer.write_str(" ")?;
         write::escaped_help(self.writer, help)?;
         self.writer.write_str("\n")?;
@@ -150,15 +155,27 @@ where
     }
 
     #[inline]
-    fn encode_unit(&mut self, metric_name: &str, unit: Option<&Unit>) -> Result<()> {
+    fn encode_unit(&mut self, metric_name: &str, quoted: bool, unit: Option<&Unit>) -> Result<()> {
         if self.config.emit_unit
             && let Some(unit) = unit
         {
             self.writer.write_str("# UNIT ")?;
-            self.writer.write_str(metric_name)?;
+            self.write_metric_name(metric_name, quoted)?;
             self.writer.write_str(" ")?;
             self.writer.write_str(unit.as_str())?;
             self.writer.write_str("\n")?;
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn write_metric_name(&mut self, metric_name: &str, quoted: bool) -> Result<()> {
+        if quoted {
+            self.writer.write_str("\"")?;
+            write::escaped_quoted(self.writer, metric_name)?;
+            self.writer.write_str("\"")?;
+        } else {
+            self.writer.write_str(metric_name)?;
         }
         Ok(())
     }
@@ -195,6 +212,8 @@ struct MetricEncoder<'a, W> {
     metric_name: &'a str,
     // Canonical [namespace_]name[_unit] before profile escaping.
     canonical_metric_name: &'a str,
+    // Whether the metric name must be quoted inside `{...}` under `allow-utf-8`.
+    quote_metric_name: bool,
     metric_type: MetricType,
 
     config: ProfileConfig,
@@ -206,17 +225,30 @@ impl<W> MetricEncoder<'_, W>
 where
     W: fmt::Write,
 {
-    /// Writes `<name><suffix>[{<labels>}] ` for a single sample line.
+    /// Writes `<name><suffix>[{<labels>}] ` or `{"<name><suffix>"[,<labels>]} ` for a single
+    /// sample line.
     #[inline]
     fn write_sample_head(&mut self, name: &str, suffix: &str) -> Result<()> {
-        self.writer.write_str(name)?;
-        self.writer.write_str(suffix)?;
-        if self.scratch.labels.is_empty() {
-            self.writer.write_str(" ")?;
-        } else {
-            self.writer.write_str("{")?;
-            self.writer.write_str(&self.scratch.labels)?;
+        if self.quote_metric_name {
+            self.writer.write_str("{\"")?;
+            write::escaped_quoted(self.writer, name)?;
+            self.writer.write_str(suffix)?;
+            self.writer.write_str("\"")?;
+            if !self.scratch.labels.is_empty() {
+                self.writer.write_str(",")?;
+                self.writer.write_str(&self.scratch.labels)?;
+            }
             self.writer.write_str("} ")?;
+        } else {
+            self.writer.write_str(name)?;
+            self.writer.write_str(suffix)?;
+            if self.scratch.labels.is_empty() {
+                self.writer.write_str(" ")?;
+            } else {
+                self.writer.write_str("{")?;
+                self.writer.write_str(&self.scratch.labels)?;
+                self.writer.write_str("} ")?;
+            }
         }
         Ok(())
     }
@@ -291,13 +323,22 @@ where
         Ok(escaped_label_name)
     }
 
-    /// Pre-builds `{metric_name}{suffix}{{{labels},{extra}="` into `self.scratch.prefix`
-    /// so multi-sample loops (buckets, quantiles, states) emit the invariant prefix in one write.
+    /// Pre-builds `{metric_name}{suffix}{{{labels},{extra}="` (or
+    /// `{"{metric_name}{suffix}",{labels},{extra}="`) into `self.scratch.prefix` so multi-sample
+    /// loops (buckets, quantiles, states) emit the invariant prefix in one write.
     fn prepare_series_prefix(&mut self, suffix: &str, escaped_label_name: &str) {
         self.scratch.prefix.clear();
-        self.scratch.prefix.push_str(self.metric_name);
-        self.scratch.prefix.push_str(suffix);
-        self.scratch.prefix.push('{');
+        if self.quote_metric_name {
+            self.scratch.prefix.push_str("{\"");
+            write::escaped_quoted(&mut self.scratch.prefix, self.metric_name)
+                .expect("writing quoted metric name into String cannot fail");
+            self.scratch.prefix.push_str(suffix);
+            self.scratch.prefix.push_str("\",");
+        } else {
+            self.scratch.prefix.push_str(self.metric_name);
+            self.scratch.prefix.push_str(suffix);
+            self.scratch.prefix.push('{');
+        }
         if !self.scratch.labels.is_empty() {
             self.scratch.prefix.push_str(&self.scratch.labels);
             self.scratch.prefix.push(',');
@@ -320,23 +361,17 @@ where
                 .with_context("exemplars", exemplars.len()));
         }
 
-        // prefix `{metric_name}{suffix}{{{labels},le=`
+        // prefix `{metric_name}{suffix}{{{labels},le="` (or quoted UTF-8 form)
         let escaped_bucket_label_name = self.prepare_additional_label_name(BUCKET_LABEL)?;
         self.prepare_series_prefix("_bucket", escaped_bucket_label_name.as_ref());
 
-        let mut float_buf = zmij::Buffer::new();
         let mut int_buf = itoa::Buffer::new();
         let mut cumulative_count = 0_u64;
         for (idx, bucket) in buckets.iter().enumerate() {
-            let upper_bound = bucket.upper_bound();
             cumulative_count = cumulative_count.saturating_add(bucket.count());
 
             self.writer.write_str(&self.scratch.prefix)?;
-            if upper_bound == f64::INFINITY {
-                self.writer.write_str("+Inf")?;
-            } else {
-                self.writer.write_str(float_buf.format(upper_bound))?;
-            }
+            write::f64(self.writer, bucket.upper_bound())?;
             self.writer.write_str("\"} ")?;
 
             self.writer.write_str(int_buf.format(cumulative_count))?;
@@ -465,7 +500,7 @@ where
 
         for &(state, enabled) in states {
             self.writer.write_str(&self.scratch.prefix)?;
-            write::escaped_label_value(self.writer, state)?;
+            write::escaped_quoted(self.writer, state)?;
             self.writer.write_str(if enabled { "\"} 1" } else { "\"} 0" })?;
             self.write_timestamp(timestamp)?;
             self.writer.write_str("\n")?;
@@ -539,12 +574,11 @@ where
         self.prepare_series_prefix("", escaped_quantile_label.as_ref());
 
         // encode quantile metrics
-        let mut float_buf = zmij::Buffer::new();
         for quantile in quantiles {
             self.writer.write_str(&self.scratch.prefix)?;
-            self.writer.write_str(float_buf.format(quantile.quantile()))?;
+            write::f64(self.writer, quantile.quantile())?;
             self.writer.write_str("\"} ")?;
-            self.writer.write_str(float_buf.format(quantile.value()))?;
+            write::f64(self.writer, quantile.value())?;
             self.write_timestamp(timestamp)?;
             self.writer.write_str("\n")?;
         }
@@ -633,8 +667,7 @@ macro_rules! encode_float_value_impls {
         paste::paste! { $(
             #[inline]
             fn [<encode_ $float>](&mut self, value: $float) -> Result<()> {
-                self.writer.write_str(zmij::Buffer::new().format(value))?;
-                Ok(())
+                write::$float(self.writer, value)
             }
         )* }
     )
@@ -650,7 +683,7 @@ where
 {
     #[inline]
     fn encode_str(&mut self, value: &str) -> Result<()> {
-        write::escaped_label_value(self.writer, value)
+        write::escaped_quoted(self.writer, value)
     }
 
     #[inline]
