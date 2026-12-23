@@ -1,10 +1,12 @@
 //! Text exposition format.
 
+mod collision;
 mod config;
 mod encoder;
 mod names;
 #[cfg(test)]
 mod tests;
+mod write;
 
 use std::fmt;
 

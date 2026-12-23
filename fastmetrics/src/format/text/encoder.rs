@@ -1,8 +1,10 @@
-use std::{borrow::Cow, collections::HashMap, fmt, time::Duration};
+use std::{borrow::Cow, fmt, time::Duration};
 
 use super::{
-    config::{NamePolicy, ProfileConfig, TimestampFormat},
-    names::{escape_label_name, escape_metric_name},
+    collision,
+    config::{NamePolicy, ProfileConfig},
+    names::{counter_created_base_name, escape_label_name, escape_metric_name},
+    write,
 };
 use crate::{
     encoder::{
@@ -11,11 +13,11 @@ use crate::{
     },
     error::{Error, Result},
     raw::{
-        Metadata, MetricType, Unit,
+        MetricType, Unit,
         bucket::{BUCKET_LABEL, Bucket},
         quantile::{QUANTILE_LABEL, Quantile},
     },
-    registry::{NameRule, Registry},
+    registry::{NameRule, RegisteredMetric, Registry},
 };
 
 pub(super) fn encode(
@@ -23,13 +25,24 @@ pub(super) fn encode(
     registry: &Registry,
     config: ProfileConfig,
 ) -> Result<()> {
-    Encoder::new(writer, registry, config).encode()
+    Encoder::new(writer, config).encode_registry(registry)
+}
+
+#[derive(Default)]
+struct Scratch {
+    /// Pre-encoded active labels (`const_labels` + `family_labels`) without enclosing `{}`.
+    labels: String,
+    /// Pre-built line prefix for multi-sample loops (`{name}{suffix}{{{labels},{extra}="`).
+    prefix: String,
+    /// Active escaped-name collision tracker for metric labels (UTF-8 + lossy escaping only).
+    label_collisions: collision::LabelTracker,
+    /// Reusable escaped-name collision tracker for exemplar labels (lossy escaping only).
+    exemplar_collisions: collision::LabelTracker,
 }
 
 struct Encoder<'a, W> {
     writer: &'a mut W,
-    label_buf: String,
-    registry: &'a Registry,
+    scratch: Scratch,
     config: ProfileConfig,
 }
 
@@ -37,189 +50,103 @@ impl<'a, W> Encoder<'a, W>
 where
     W: fmt::Write,
 {
-    fn new(writer: &'a mut W, registry: &'a Registry, config: ProfileConfig) -> Self {
-        Self { writer, label_buf: String::new(), registry, config }
+    fn new(writer: &'a mut W, config: ProfileConfig) -> Self {
+        Self { writer, scratch: Scratch::default(), config }
     }
 
-    fn encode(&mut self) -> Result<()> {
-        // Family-name collision checks are only needed for UTF-8 identifiers
-        // with lossy escaping, because canonical collisions (including sample
-        // suffixes and cross-subsystem names) are already rejected at
-        // registration time and non-lossy rewrites are injective.
-        if self.registry.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy() {
-            self.check_family_name_collisions()?;
+    fn encode_registry(&mut self, registry: &Registry) -> Result<()> {
+        let check_lossy_utf8 =
+            registry.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy();
+        if check_lossy_utf8 {
+            collision::check_family_names(registry, self.config)?;
         }
 
-        // Label-name collisions need check only when lossy escaping is used in
-        // UTF-8 mode, because legacy identifiers are already non-lossy.
-        let check_label_name_collisions =
-            self.registry.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy();
-        // Exemplar labels are a self-contained set emitted after `#` and can be
-        // user-provided, so this check only validates collisions inside that
-        // exemplar label segment. It does not compare with metric labels.
-        let check_exemplar_label_name_collisions = self.config.name_policy.is_lossy();
+        // Exemplar labels are user-provided and self-contained after `#`, so lossy escaping
+        // validates collisions inside each exemplar regardless of registry name rule.
+        let check_exemplar_collisions = self.config.name_policy.is_lossy();
 
-        for (family_name, entry) in &self.registry.metrics {
-            MetricFamilyEncoder {
-                writer: self.writer,
-                label_buf: &mut self.label_buf,
-                const_labels: &entry.const_labels,
-                config: self.config,
-                check_label_name_collisions,
-                check_exemplar_label_name_collisions,
-            }
-            .encode(family_name.as_ref(), &entry.metadata, entry.metric.as_ref())?;
+        for (family_name, entry) in &registry.metrics {
+            self.encode_family(
+                family_name.as_ref(),
+                entry,
+                check_lossy_utf8,
+                check_exemplar_collisions,
+            )?;
         }
 
         if self.config.emit_eof {
-            self.encode_eof()?;
+            self.writer.write_str("# EOF\n")?;
         }
 
         Ok(())
     }
 
-    fn encode_eof(&mut self) -> Result<()> {
-        self.writer.write_str("# EOF\n")?;
-        Ok(())
-    }
-
-    fn check_family_name_collisions(&self) -> Result<()> {
-        // mapping: escaped metric family name => canonical metric family name
-        let mut escaped_family_to_canonical: HashMap<String, &str> = HashMap::new();
-        // mapping: emitted sample metric name => canonical metric family name
-        let mut escaped_sample_to_canonical: HashMap<String, &str> = HashMap::new();
-
-        for (family_name, entry) in &self.registry.metrics {
-            if entry.metric.is_empty() {
-                continue;
-            }
-
-            let canonical_name = family_name.as_ref();
-            let escaped_name =
-                escape_metric_name(canonical_name, self.config.name_policy)?.into_owned();
-
-            if let Some(&existing_name) = escaped_family_to_canonical.get(&escaped_name) {
-                if existing_name != canonical_name {
-                    return Err(Error::duplicated("metric family names collide after escaping")
-                        .with_context("escaped_metric", escaped_name)
-                        .with_context("existing_metric", existing_name)
-                        .with_context("conflicting_metric", canonical_name));
-                }
-            } else {
-                escaped_family_to_canonical.insert(escaped_name.clone(), canonical_name);
-            }
-
-            let sample_names = self.collect_escaped_sample_names(
-                canonical_name,
-                &escaped_name,
-                entry.metadata.metric_type(),
-            )?;
-            for sample_name in sample_names {
-                if let Some(&existing_name) = escaped_sample_to_canonical.get(&sample_name) {
-                    if existing_name != canonical_name {
-                        return Err(Error::duplicated(
-                            "metric sample names collide after escaping",
-                        )
-                        .with_context("sample_metric", &sample_name)
-                        .with_context("existing_metric", existing_name)
-                        .with_context("conflicting_metric", canonical_name));
-                    }
-                } else {
-                    escaped_sample_to_canonical.insert(sample_name, canonical_name);
-                }
-            }
+    fn encode_family(
+        &mut self,
+        canonical_metric_name: &str,
+        entry: &RegisteredMetric,
+        check_label_collisions: bool,
+        check_exemplar_collisions: bool,
+    ) -> Result<()> {
+        let metric = entry.metric.as_ref();
+        if metric.is_empty() {
+            return Ok(());
         }
 
-        Ok(())
-    }
+        let metadata = &entry.metadata;
+        let metric_name = escape_metric_name(canonical_metric_name, self.config.name_policy)?;
+        let ty = metric_type_name(metadata.metric_type(), self.config.prometheus_type_compat)?;
 
-    fn collect_escaped_sample_names(
-        &self,
-        canonical_name: &str,
-        escaped_name: &str,
-        metric_type: MetricType,
-    ) -> Result<Vec<String>> {
-        let mut names = Vec::with_capacity(4);
-        match metric_type {
-            MetricType::Unknown | MetricType::Gauge | MetricType::StateSet => {
-                names.push(escaped_name.to_owned());
-            },
-            MetricType::Info => {
-                names.push(format!("{escaped_name}_info"));
-            },
-            MetricType::Counter => {
-                if self.config.append_counter_total_suffix && !canonical_name.ends_with("_total") {
-                    names.push(format!("{escaped_name}_total"));
-                } else {
-                    names.push(escaped_name.to_owned());
-                }
-
-                if self.config.emit_created_series {
-                    if let Some(canonical_base) = canonical_name.strip_suffix("_total")
-                        && !canonical_base.is_empty()
-                    {
-                        let escaped_base =
-                            escape_metric_name(canonical_base, self.config.name_policy)?;
-                        names.push(format!("{escaped_base}_created"));
-                    } else {
-                        names.push(format!("{escaped_name}_created"));
-                    }
-                }
-            },
-            MetricType::Histogram => {
-                names.push(format!("{escaped_name}_bucket"));
-                names.push(format!("{escaped_name}_count"));
-                names.push(format!("{escaped_name}_sum"));
-                if self.config.emit_created_series {
-                    names.push(format!("{escaped_name}_created"));
-                }
-            },
-            MetricType::GaugeHistogram => {
-                names.push(format!("{escaped_name}_bucket"));
-                names.push(format!("{escaped_name}_gcount"));
-                names.push(format!("{escaped_name}_gsum"));
-            },
-            MetricType::Summary => {
-                names.push(escaped_name.to_owned());
-                names.push(format!("{escaped_name}_count"));
-                names.push(format!("{escaped_name}_sum"));
-                if self.config.emit_created_series {
-                    names.push(format!("{escaped_name}_created"));
-                }
-            },
+        // Pre-encode const_labels once for the whole family into `scratch.labels`.
+        self.scratch.labels.clear();
+        if check_label_collisions {
+            self.scratch.label_collisions.clear();
         }
-        Ok(names)
+        if !entry.const_labels.is_empty() {
+            let collisions = check_label_collisions.then_some(&mut self.scratch.label_collisions);
+            let mut encoder = LabelSetEncoder::new(
+                &mut self.scratch.labels,
+                false,
+                self.config.name_policy,
+                collisions,
+            );
+            entry.const_labels.as_ref().encode(&mut encoder)?;
+        }
+
+        self.encode_type(metric_name.as_ref(), ty)?;
+        self.encode_help(metric_name.as_ref(), metadata.help())?;
+        self.encode_unit(metric_name.as_ref(), metadata.unit())?;
+
+        metric.encode(&mut MetricEncoder {
+            writer: self.writer,
+            scratch: &mut self.scratch,
+            metric_name: metric_name.as_ref(),
+            canonical_metric_name,
+            metric_type: metadata.metric_type(),
+            config: self.config,
+            check_label_collisions,
+            check_exemplar_collisions,
+        })
     }
-}
 
-struct MetricFamilyEncoder<'a, W> {
-    writer: &'a mut W,
-    label_buf: &'a mut String,
-    const_labels: &'a [(Cow<'static, str>, Cow<'static, str>)],
-    config: ProfileConfig,
-
-    // Check label-name collisions only within the metric label segment
-    // (metric const labels, family labels, and extra built-in labels).
-    check_label_name_collisions: bool,
-    // Check label-name collisions only within exemplar labels.
-    check_exemplar_label_name_collisions: bool,
-}
-
-impl<W> MetricFamilyEncoder<'_, W>
-where
-    W: fmt::Write,
-{
     #[inline]
     fn encode_type(&mut self, metric_name: &str, ty: &str) -> Result<()> {
-        self.writer.write_fmt(format_args!("# TYPE {metric_name} {ty}"))?;
-        self.encode_newline()
+        self.writer.write_str("# TYPE ")?;
+        self.writer.write_str(metric_name)?;
+        self.writer.write_str(" ")?;
+        self.writer.write_str(ty)?;
+        self.writer.write_str("\n")?;
+        Ok(())
     }
 
     #[inline]
     fn encode_help(&mut self, metric_name: &str, help: &str) -> Result<()> {
-        self.writer.write_fmt(format_args!("# HELP {metric_name} "))?;
-        self.encode_escaped_help(help)?;
-        self.encode_newline()
+        self.writer.write_str("# HELP ")?;
+        self.writer.write_str(metric_name)?;
+        self.writer.write_str(" ")?;
+        write::escaped_help(self.writer, help)?;
+        self.writer.write_str("\n")?;
+        Ok(())
     }
 
     #[inline]
@@ -227,37 +154,12 @@ where
         if self.config.emit_unit
             && let Some(unit) = unit
         {
-            let unit = unit.as_str();
-            self.writer.write_fmt(format_args!("# UNIT {metric_name} {unit}"))?;
-            self.encode_newline()?;
+            self.writer.write_str("# UNIT ")?;
+            self.writer.write_str(metric_name)?;
+            self.writer.write_str(" ")?;
+            self.writer.write_str(unit.as_str())?;
+            self.writer.write_str("\n")?;
         }
-        Ok(())
-    }
-
-    #[inline]
-    fn encode_newline(&mut self) -> Result<()> {
-        self.writer.write_str("\n")?;
-        Ok(())
-    }
-
-    fn encode_escaped_help(&mut self, help: &str) -> Result<()> {
-        let mut chars = help.chars().peekable();
-
-        while let Some(ch) = chars.next() {
-            match ch {
-                '\\' => match chars.peek().copied() {
-                    Some('\\') | Some('"') | Some('n') => {
-                        self.writer.write_char('\\')?;
-                        self.writer.write_char(chars.next().expect("peeked help escape char"))?;
-                    },
-                    _ => self.writer.write_str("\\\\")?,
-                },
-                '\n' => self.writer.write_str("\\n")?,
-                '"' => self.writer.write_str("\\\"")?,
-                _ => self.writer.write_char(ch)?,
-            }
-        }
-
         Ok(())
     }
 }
@@ -285,139 +187,101 @@ fn metric_type_name(metric_type: MetricType, prometheus_type_compat: bool) -> Re
     }
 }
 
-impl<W> MetricFamilyEncoder<'_, W>
-where
-    W: fmt::Write,
-{
-    fn encode(
-        &mut self,
-        canonical_metric_name: &str,
-        metadata: &Metadata,
-        metric: &dyn EncodeMetric,
-    ) -> Result<()> {
-        if metric.is_empty() {
-            // skip empty metric family
-            return Ok(());
-        }
-
-        let metric_name = escape_metric_name(canonical_metric_name, self.config.name_policy)?;
-        let ty = metric_type_name(metadata.metric_type(), self.config.prometheus_type_compat)?;
-
-        self.encode_type(metric_name.as_ref(), ty)?;
-        self.encode_help(metric_name.as_ref(), metadata.help())?;
-        self.encode_unit(metric_name.as_ref(), metadata.unit())?;
-
-        metric.encode(&mut MetricEncoder {
-            writer: self.writer,
-            label_buf: self.label_buf,
-            metric_name,
-            canonical_metric_name,
-            metric_type: metadata.metric_type(),
-            const_labels: self.const_labels,
-            family_labels: None,
-            config: self.config,
-            check_label_name_collisions: self.check_label_name_collisions,
-            check_exemplar_label_name_collisions: self.check_exemplar_label_name_collisions,
-        })
-    }
-}
-
 struct MetricEncoder<'a, W> {
     writer: &'a mut W,
-    label_buf: &'a mut String,
+    scratch: &'a mut Scratch,
 
     // Escaped [namespace_]name[_unit] used for rendering samples.
-    metric_name: Cow<'a, str>,
+    metric_name: &'a str,
     // Canonical [namespace_]name[_unit] before profile escaping.
     canonical_metric_name: &'a str,
     metric_type: MetricType,
 
-    const_labels: &'a [(Cow<'static, str>, Cow<'static, str>)],
-    family_labels: Option<&'a dyn EncodeLabelSet>,
-
     config: ProfileConfig,
-    check_label_name_collisions: bool,
-    check_exemplar_label_name_collisions: bool,
-}
-
-struct CommonLabels {
-    encoded: String,
-    // Escaped label names that were already emitted in `encoded`.
-    // We keep this map only when lossy escaping collision checks are enabled,
-    // so `encode_label_set_with_common` can perform incremental checks for
-    // additional labels (for example `le`/`quantile`/stateset labels).
-    escaped_to_canonical: Option<HashMap<String, String>>,
-}
-
-enum AdditionalLabelValue<'a> {
-    Str(&'a str),
-    F64(f64),
-}
-
-fn write_escaped_label_value(writer: &mut impl fmt::Write, value: &str) -> Result<()> {
-    for ch in value.chars() {
-        match ch {
-            '\\' => writer.write_str("\\\\")?,
-            '\n' => writer.write_str("\\n")?,
-            '"' => writer.write_str("\\\"")?,
-            _ => writer.write_char(ch)?,
-        }
-    }
-    Ok(())
+    check_label_collisions: bool,
+    check_exemplar_collisions: bool,
 }
 
 impl<W> MetricEncoder<'_, W>
 where
     W: fmt::Write,
 {
+    /// Writes `<name><suffix>[{<labels>}] ` for a single sample line.
     #[inline]
-    fn encode_metric_name(&mut self) -> Result<()> {
-        let metric_name = self.metric_name.as_ref();
-        self.writer.write_str(metric_name)?;
+    fn write_sample_head(&mut self, name: &str, suffix: &str) -> Result<()> {
+        self.writer.write_str(name)?;
+        self.writer.write_str(suffix)?;
+        if self.scratch.labels.is_empty() {
+            self.writer.write_str(" ")?;
+        } else {
+            self.writer.write_str("{")?;
+            self.writer.write_str(&self.scratch.labels)?;
+            self.writer.write_str("} ")?;
+        }
         Ok(())
     }
 
-    /// Pre-encode common labels (const_labels + family_labels) to a string buffer
-    fn encode_common_labels_to_string(&self) -> Result<Option<CommonLabels>> {
-        let has_const_labels = !self.const_labels.is_empty();
-        if !has_const_labels && self.family_labels.is_none() {
-            return Ok(None);
-        }
-
-        let mut common_labels = String::new();
-        // mapping: escaped label name => canonical label name
-        let mut escaped_to_canonical = self.check_label_name_collisions.then(HashMap::new);
-        let mut encoder = LabelSetEncoder::new(
-            &mut common_labels,
-            self.config.name_policy,
-            escaped_to_canonical.as_mut(),
-        );
-        if has_const_labels {
-            self.const_labels.encode(&mut encoder)?;
-        }
-        if let Some(family_labels) = self.family_labels {
-            family_labels.encode(&mut encoder)?;
-        }
-
-        if common_labels.is_empty() {
-            return Ok(None);
-        }
-
-        Ok(Some(CommonLabels { encoded: common_labels, escaped_to_canonical }))
+    /// Writes a complete single sample line: `<name><suffix>[{<labels>}] <value>[ <timestamp>]\n`.
+    #[inline]
+    fn write_sample(
+        &mut self,
+        name: &str,
+        suffix: &str,
+        timestamp: Option<Duration>,
+        write_value: impl FnOnce(&mut W) -> Result<()>,
+    ) -> Result<()> {
+        self.write_sample_head(name, suffix)?;
+        write_value(self.writer)?;
+        self.write_timestamp(timestamp)?;
+        self.writer.write_str("\n")?;
+        Ok(())
     }
 
-    /// Escape a single additional label name and check for collisions against
-    /// already-encoded common labels when collision checking is enabled.
+    #[inline]
+    fn write_timestamp(&mut self, timestamp: Option<Duration>) -> Result<()> {
+        if let Some(timestamp) = timestamp {
+            self.writer.write_str(" ")?;
+            write::timestamp(self.writer, timestamp, self.config.timestamp_format)?;
+        }
+        Ok(())
+    }
+
+    /// Appends `label_set` onto `self.scratch.labels` for the duration of `f`,
+    /// rolling back both the encoded labels buffer and collision tracker on exit.
+    fn with_extra_labels<R>(
+        &mut self,
+        label_set: &dyn EncodeLabelSet,
+        f: impl FnOnce(&mut Self) -> Result<R>,
+    ) -> Result<R> {
+        let base_len = self.scratch.labels.len();
+        let checkpoint =
+            self.check_label_collisions.then(|| self.scratch.label_collisions.checkpoint());
+
+        let collisions = self.check_label_collisions.then_some(&mut self.scratch.label_collisions);
+        let mut encoder = LabelSetEncoder::new(
+            &mut self.scratch.labels,
+            base_len > 0,
+            self.config.name_policy,
+            collisions,
+        );
+        let result = label_set.encode(&mut encoder).and_then(|()| f(self));
+
+        self.scratch.labels.truncate(base_len);
+        if let Some(cp) = checkpoint {
+            self.scratch.label_collisions.rollback(cp);
+        }
+        result
+    }
+
+    /// Escapes a single additional label name and checks for collisions against active labels.
     fn prepare_additional_label_name<'n>(
         &self,
-        common_labels: Option<&CommonLabels>,
         canonical_label_name: &'n str,
     ) -> Result<Cow<'n, str>> {
         let escaped_label_name = escape_label_name(canonical_label_name, self.config.name_policy)?;
-        if self.check_label_name_collisions
-            && let Some(existing_name) = common_labels
-                .and_then(|labels| labels.escaped_to_canonical.as_ref())
-                .and_then(|existing| existing.get(escaped_label_name.as_ref()))
+        if self.check_label_collisions
+            && let Some(existing_name) =
+                self.scratch.label_collisions.find(escaped_label_name.as_ref())
         {
             return Err(Error::duplicated("label names collide after escaping")
                 .with_context("escaped_label", escaped_label_name.as_ref())
@@ -427,63 +291,19 @@ where
         Ok(escaped_label_name)
     }
 
-    /// Encode label set with pre-computed common labels plus exactly one
-    /// additional label, optimized for histogram/summary/stateset hot loops.
-    fn encode_label_set_with_common(
-        &mut self,
-        common_labels: Option<&CommonLabels>,
-        escaped_label_name: &str,
-        value: AdditionalLabelValue<'_>,
-    ) -> Result<()> {
-        self.writer.write_str("{")?;
-
-        if let Some(common_labels) = common_labels {
-            self.writer.write_str(common_labels.encoded.as_str())?;
-            self.writer.write_str(",")?;
+    /// Pre-builds `{metric_name}{suffix}{{{labels},{extra}="` into `self.scratch.prefix`
+    /// so multi-sample loops (buckets, quantiles, states) emit the invariant prefix in one write.
+    fn prepare_series_prefix(&mut self, suffix: &str, escaped_label_name: &str) {
+        self.scratch.prefix.clear();
+        self.scratch.prefix.push_str(self.metric_name);
+        self.scratch.prefix.push_str(suffix);
+        self.scratch.prefix.push('{');
+        if !self.scratch.labels.is_empty() {
+            self.scratch.prefix.push_str(&self.scratch.labels);
+            self.scratch.prefix.push(',');
         }
-
-        self.writer.write_str(escaped_label_name)?;
-        self.writer.write_str("=\"")?;
-        match value {
-            AdditionalLabelValue::Str(value) => write_escaped_label_value(self.writer, value)?,
-            AdditionalLabelValue::F64(value) => {
-                self.writer.write_str(zmij::Buffer::new().format(value))?;
-            },
-        }
-        self.writer.write_str("\"} ")?;
-        Ok(())
-    }
-
-    fn encode_label_set(&mut self, additional_labels: Option<&dyn EncodeLabelSet>) -> Result<()> {
-        let has_const_labels = !self.const_labels.is_empty();
-        if !has_const_labels && self.family_labels.is_none() && additional_labels.is_none() {
-            self.writer.write_str(" ")?;
-            return Ok(());
-        }
-
-        self.label_buf.clear();
-        // mapping: escaped label name => canonical label name
-        let mut collision_seen = self.check_label_name_collisions.then(HashMap::new);
-        let mut encoder =
-            LabelSetEncoder::new(self.label_buf, self.config.name_policy, collision_seen.as_mut());
-        if has_const_labels {
-            self.const_labels.encode(&mut encoder)?;
-        }
-        if let Some(family_labels) = self.family_labels {
-            family_labels.encode(&mut encoder)?;
-        }
-        if let Some(additional_labels) = additional_labels {
-            additional_labels.encode(&mut encoder)?;
-        }
-
-        if !self.label_buf.is_empty() {
-            self.writer.write_str("{")?;
-            self.writer.write_str(self.label_buf)?;
-            self.writer.write_str("} ")?;
-        } else {
-            self.writer.write_str(" ")?;
-        }
-        Ok(())
+        self.scratch.prefix.push_str(escaped_label_name);
+        self.scratch.prefix.push_str("=\"");
     }
 
     fn encode_buckets(
@@ -500,44 +320,36 @@ where
                 .with_context("exemplars", exemplars.len()));
         }
 
-        // pre-encode common labels once
-        let common_labels = self.encode_common_labels_to_string()?;
-        let escaped_bucket_label_name =
-            self.prepare_additional_label_name(common_labels.as_ref(), BUCKET_LABEL)?;
+        // prefix `{metric_name}{suffix}{{{labels},le=`
+        let escaped_bucket_label_name = self.prepare_additional_label_name(BUCKET_LABEL)?;
+        self.prepare_series_prefix("_bucket", escaped_bucket_label_name.as_ref());
 
-        let mut cumulative_count = 0;
+        let mut float_buf = zmij::Buffer::new();
+        let mut int_buf = itoa::Buffer::new();
+        let mut cumulative_count = 0_u64;
         for (idx, bucket) in buckets.iter().enumerate() {
-            self.encode_metric_name()?;
-            self.writer.write_str("_bucket")?;
-
             let upper_bound = bucket.upper_bound();
-            let bucket_count = bucket.count();
+            cumulative_count = cumulative_count.saturating_add(bucket.count());
 
-            // use pre-computed common labels
+            self.writer.write_str(&self.scratch.prefix)?;
             if upper_bound == f64::INFINITY {
-                self.encode_label_set_with_common(
-                    common_labels.as_ref(),
-                    escaped_bucket_label_name.as_ref(),
-                    AdditionalLabelValue::Str("+Inf"),
-                )?;
+                self.writer.write_str("+Inf")?;
             } else {
-                self.encode_label_set_with_common(
-                    common_labels.as_ref(),
-                    escaped_bucket_label_name.as_ref(),
-                    AdditionalLabelValue::F64(upper_bound),
-                )?;
+                self.writer.write_str(float_buf.format(upper_bound))?;
             }
+            self.writer.write_str("\"} ")?;
 
-            cumulative_count += bucket_count;
-            self.writer.write_str(itoa::Buffer::new().format(cumulative_count))?;
-            self.encode_timestamp(timestamp)?;
+            self.writer.write_str(int_buf.format(cumulative_count))?;
+
+            self.write_timestamp(timestamp)?;
+
             if self.config.emit_exemplars
                 && let Some(exemplars) = exemplars
                 && let Some(exemplar) = exemplars[idx]
             {
                 self.encode_exemplar(exemplar)?;
             }
-            self.encode_newline()?;
+            self.writer.write_str("\n")?;
         }
         Ok(())
     }
@@ -546,109 +358,39 @@ where
         // # { labels } value [timestamp]
         self.writer.write_str(" # {")?;
 
-        let mut collision_seen = self.check_exemplar_label_name_collisions.then(HashMap::new);
+        if self.check_exemplar_collisions {
+            self.scratch.exemplar_collisions.clear();
+        }
+
+        let collisions =
+            self.check_exemplar_collisions.then_some(&mut self.scratch.exemplar_collisions);
         let mut encoder =
-            LabelSetEncoder::new(self.writer, self.config.name_policy, collision_seen.as_mut());
+            LabelSetEncoder::new(self.writer, false, self.config.name_policy, collisions);
         exemplar.labels().encode(&mut encoder)?;
 
         self.writer.write_str("} ")?;
-        self.writer.write_str(zmij::Buffer::new().format(exemplar.value()))?;
-        self.encode_timestamp(exemplar.timestamp())
-    }
 
-    fn encode_count(&mut self, count: u64, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
-        self.writer.write_str("_count")?;
-        self.encode_label_set(None)?;
-        self.writer.write_str(itoa::Buffer::new().format(count))?;
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
-    }
+        write::f64(self.writer, exemplar.value())?;
 
-    fn encode_sum(&mut self, sum: f64, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
-        self.writer.write_str("_sum")?;
-        self.encode_label_set(None)?;
-        self.writer.write_str(zmij::Buffer::new().format(sum))?;
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
-    }
-
-    fn encode_gcount(&mut self, gcount: u64, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
-        self.writer.write_str("_gcount")?;
-        self.encode_label_set(None)?;
-        self.writer.write_str(itoa::Buffer::new().format(gcount))?;
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
-    }
-
-    fn encode_gsum(&mut self, gsum: f64, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
-        self.writer.write_str("_gsum")?;
-        self.encode_label_set(None)?;
-        self.writer.write_str(zmij::Buffer::new().format(gsum))?;
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
+        self.write_timestamp(exemplar.timestamp())
     }
 
     fn encode_created(&mut self, created: Duration, timestamp: Option<Duration>) -> Result<()> {
-        if self.metric_type == MetricType::Counter
-            && let Some(canonical_base) = self.canonical_metric_name.strip_suffix("_total")
-            && !canonical_base.is_empty()
-        {
-            let escaped_base = escape_metric_name(canonical_base, self.config.name_policy)?;
-            self.writer.write_str(escaped_base.as_ref())?;
+        let base_name = if self.metric_type == MetricType::Counter {
+            counter_created_base_name(
+                self.canonical_metric_name,
+                self.metric_name,
+                self.config.name_policy,
+            )?
         } else {
-            self.encode_metric_name()?;
-        }
-        self.writer.write_str("_created")?;
-        self.encode_label_set(None)?;
-        write_timestamp(&mut self.writer, created, self.config.timestamp_format)?;
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
-    }
+            Cow::Borrowed(self.metric_name)
+        };
 
-    #[inline]
-    fn encode_timestamp(&mut self, timestamp: Option<Duration>) -> Result<()> {
-        if let Some(timestamp) = timestamp {
-            self.writer.write_str(" ")?;
-            write_timestamp(self.writer, timestamp, self.config.timestamp_format)?;
-        }
-        Ok(())
+        let format = self.config.timestamp_format;
+        self.write_sample(base_name.as_ref(), "_created", timestamp, |writer| {
+            write::timestamp(writer, created, format)
+        })
     }
-
-    #[inline]
-    fn encode_newline(&mut self) -> Result<()> {
-        self.writer.write_str("\n")?;
-        Ok(())
-    }
-}
-
-fn write_timestamp(
-    writer: &mut impl fmt::Write,
-    duration: Duration,
-    format: TimestampFormat,
-) -> Result<()> {
-    match format {
-        TimestampFormat::Seconds => {
-            writer.write_str(itoa::Buffer::new().format(duration.as_secs()))?;
-            let nanos = duration.subsec_nanos();
-            if nanos != 0 {
-                let mut frac = itoa::Buffer::new();
-                let digits = frac.format(nanos);
-                writer.write_str(".")?;
-                writer.write_str(&"000000000"[digits.len()..])?;
-                writer.write_str(digits.trim_end_matches('0'))?;
-            }
-        },
-        TimestampFormat::Milliseconds => {
-            let millis = duration.as_millis();
-            let millis = if millis > i64::MAX as u128 { i64::MAX } else { millis as i64 };
-            writer.write_str(itoa::Buffer::new().format(millis))?;
-        },
-    }
-    Ok(())
 }
 
 impl<W> encoder::MetricEncoder for MetricEncoder<'_, W>
@@ -656,28 +398,20 @@ where
     W: fmt::Write,
 {
     fn encode_unknown(&mut self, value: UnknownValue, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
-        self.encode_label_set(None)?;
-        match value {
-            UnknownValue::I64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
-            UnknownValue::U64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
-            UnknownValue::F32(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
-            UnknownValue::F64(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
-        }
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
+        self.write_sample(self.metric_name, "", timestamp, |writer| match value {
+            UnknownValue::I64(v) => write::i64(writer, v),
+            UnknownValue::U64(v) => write::u64(writer, v),
+            UnknownValue::F32(v) => write::f32(writer, v),
+            UnknownValue::F64(v) => write::f64(writer, v),
+        })
     }
 
     fn encode_gauge(&mut self, value: GaugeValue, timestamp: Option<Duration>) -> Result<()> {
-        self.encode_metric_name()?;
-        self.encode_label_set(None)?;
-        match value {
-            GaugeValue::I64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
-            GaugeValue::F32(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
-            GaugeValue::F64(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
-        }
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
+        self.write_sample(self.metric_name, "", timestamp, |writer| match value {
+            GaugeValue::I64(v) => write::i64(writer, v),
+            GaugeValue::F32(v) => write::f32(writer, v),
+            GaugeValue::F64(v) => write::f64(writer, v),
+        })
     }
 
     fn encode_counter(
@@ -687,25 +421,30 @@ where
         created: Option<Duration>,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        self.encode_metric_name()?;
-        if self.config.append_counter_total_suffix
+        let suffix = if self.config.append_counter_total_suffix
             && !self.canonical_metric_name.ends_with("_total")
         {
-            self.writer.write_str("_total")?;
-        }
-        self.encode_label_set(None)?;
+            "_total"
+        } else {
+            ""
+        };
+
+        self.write_sample_head(self.metric_name, suffix)?;
+
         match total {
-            CounterValue::U64(v) => self.writer.write_str(itoa::Buffer::new().format(v))?,
-            CounterValue::F32(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
-            CounterValue::F64(v) => self.writer.write_str(zmij::Buffer::new().format(v))?,
+            CounterValue::U64(v) => write::u64(self.writer, v)?,
+            CounterValue::F32(v) => write::f32(self.writer, v)?,
+            CounterValue::F64(v) => write::f64(self.writer, v)?,
         }
-        self.encode_timestamp(timestamp)?;
+
+        self.write_timestamp(timestamp)?;
+
         if self.config.emit_exemplars
             && let Some(exemplar) = exemplar
         {
             self.encode_exemplar(exemplar)?;
         }
-        self.encode_newline()?;
+        self.writer.write_str("\n")?;
 
         if self.config.emit_created_series
             && let Some(created) = created
@@ -721,26 +460,15 @@ where
         states: &[(&str, bool)],
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        // pre-encode common labels once
-        let common_labels = self.encode_common_labels_to_string()?;
-
-        let escaped_state_label =
-            self.prepare_additional_label_name(common_labels.as_ref(), self.canonical_metric_name)?;
+        let escaped_state_label = self.prepare_additional_label_name(self.canonical_metric_name)?;
+        self.prepare_series_prefix("", escaped_state_label.as_ref());
 
         for &(state, enabled) in states {
-            self.encode_metric_name()?;
-            self.encode_label_set_with_common(
-                common_labels.as_ref(),
-                escaped_state_label.as_ref(),
-                AdditionalLabelValue::Str(state),
-            )?;
-            if enabled {
-                self.writer.write_str("1")?;
-            } else {
-                self.writer.write_str("0")?;
-            }
-            self.encode_timestamp(timestamp)?;
-            self.encode_newline()?;
+            self.writer.write_str(&self.scratch.prefix)?;
+            write::escaped_label_value(self.writer, state)?;
+            self.writer.write_str(if enabled { "\"} 1" } else { "\"} 0" })?;
+            self.write_timestamp(timestamp)?;
+            self.writer.write_str("\n")?;
         }
         Ok(())
     }
@@ -750,12 +478,12 @@ where
         label_set: &dyn EncodeLabelSet,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        self.encode_metric_name()?;
-        self.writer.write_str("_info")?;
-        self.encode_label_set(Some(label_set))?;
-        self.writer.write_str("1")?;
-        self.encode_timestamp(timestamp)?;
-        self.encode_newline()
+        self.with_extra_labels(label_set, |encoder| {
+            encoder.write_sample(encoder.metric_name, "_info", timestamp, |writer| {
+                writer.write_str("1")?;
+                Ok(())
+            })
+        })
     }
 
     fn encode_histogram(
@@ -770,9 +498,9 @@ where
         // encode `*_bucket` metrics
         self.encode_buckets(buckets, exemplars, timestamp)?;
         // encode `*_count` metric
-        self.encode_count(count, timestamp)?;
+        self.write_sample(self.metric_name, "_count", timestamp, |w| write::u64(w, count))?;
         // encode `*_sum` metric
-        self.encode_sum(sum, timestamp)?;
+        self.write_sample(self.metric_name, "_sum", timestamp, |w| write::f64(w, sum))?;
 
         if self.config.emit_created_series
             && let Some(created) = created
@@ -794,9 +522,9 @@ where
         // encode `*_bucket` metrics
         self.encode_buckets(buckets, exemplars, timestamp)?;
         // encode `*_gcount` metric
-        self.encode_gcount(count, timestamp)?;
+        self.write_sample(self.metric_name, "_gcount", timestamp, |w| write::u64(w, count))?;
         // encode `*_gsum` metric
-        self.encode_gsum(sum, timestamp)
+        self.write_sample(self.metric_name, "_gsum", timestamp, |w| write::f64(w, sum))
     }
 
     fn encode_summary(
@@ -807,29 +535,24 @@ where
         created: Option<Duration>,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        // pre-encode common labels once
-        let common_labels = self.encode_common_labels_to_string()?;
-
-        let escaped_quantile_label =
-            self.prepare_additional_label_name(common_labels.as_ref(), QUANTILE_LABEL)?;
+        let escaped_quantile_label = self.prepare_additional_label_name(QUANTILE_LABEL)?;
+        self.prepare_series_prefix("", escaped_quantile_label.as_ref());
 
         // encode quantile metrics
+        let mut float_buf = zmij::Buffer::new();
         for quantile in quantiles {
-            self.encode_metric_name()?;
-            self.encode_label_set_with_common(
-                common_labels.as_ref(),
-                escaped_quantile_label.as_ref(),
-                AdditionalLabelValue::F64(quantile.quantile()),
-            )?;
-            self.writer.write_str(zmij::Buffer::new().format(quantile.value()))?;
-            self.encode_timestamp(timestamp)?;
-            self.encode_newline()?;
+            self.writer.write_str(&self.scratch.prefix)?;
+            self.writer.write_str(float_buf.format(quantile.quantile()))?;
+            self.writer.write_str("\"} ")?;
+            self.writer.write_str(float_buf.format(quantile.value()))?;
+            self.write_timestamp(timestamp)?;
+            self.writer.write_str("\n")?;
         }
 
         // encode `*_count` metric
-        self.encode_count(count, timestamp)?;
+        self.write_sample(self.metric_name, "_count", timestamp, |w| write::u64(w, count))?;
         // encode `*_sum` metric
-        self.encode_sum(sum, timestamp)?;
+        self.write_sample(self.metric_name, "_sum", timestamp, |w| write::f64(w, sum))?;
 
         if self.config.emit_created_series
             && let Some(created) = created
@@ -841,19 +564,7 @@ where
     }
 
     fn encode(&mut self, label_set: &dyn EncodeLabelSet, metric: &dyn EncodeMetric) -> Result<()> {
-        debug_assert!(self.family_labels.is_none(), "family labels already set");
-        metric.encode(&mut MetricEncoder {
-            writer: self.writer,
-            label_buf: self.label_buf,
-            metric_name: Cow::Borrowed(self.metric_name.as_ref()),
-            canonical_metric_name: self.canonical_metric_name,
-            metric_type: self.metric_type,
-            const_labels: self.const_labels,
-            family_labels: Some(label_set),
-            config: self.config,
-            check_label_name_collisions: self.check_label_name_collisions,
-            check_exemplar_label_name_collisions: self.check_exemplar_label_name_collisions,
-        })
+        self.with_extra_labels(label_set, |encoder| metric.encode(encoder))
     }
 }
 
@@ -862,17 +573,18 @@ struct LabelSetEncoder<'a, 'b, W> {
     wrote_any: bool,
 
     name_policy: NamePolicy,
-    // `seen`: escaped names encoded in the current label segment.
-    collision_seen: Option<&'b mut HashMap<String, String>>,
+    collision_seen: Option<&'b mut collision::LabelTracker>,
 }
 
 impl<'a, 'b, W> LabelSetEncoder<'a, 'b, W> {
+    #[inline]
     fn new(
         writer: &'a mut W,
+        wrote_any: bool,
         name_policy: NamePolicy,
-        collision_seen: Option<&'b mut HashMap<String, String>>,
+        collision_seen: Option<&'b mut collision::LabelTracker>,
     ) -> Self {
-        Self { writer, wrote_any: false, name_policy, collision_seen }
+        Self { writer, wrote_any, name_policy, collision_seen }
     }
 }
 
@@ -887,13 +599,7 @@ where
 
         let escaped_name = escape_label_name(name, self.name_policy)?;
         if let Some(seen) = self.collision_seen.as_deref_mut() {
-            if let Some(existing_name) = seen.get(escaped_name.as_ref()) {
-                return Err(Error::duplicated("label names collide after escaping")
-                    .with_context("escaped_label", escaped_name.as_ref())
-                    .with_context("existing_label", existing_name)
-                    .with_context("conflicting_label", name));
-            }
-            seen.insert(escaped_name.as_ref().to_owned(), name.to_owned());
+            seen.insert(escaped_name.as_ref(), name)?;
         }
 
         if self.wrote_any {
@@ -944,7 +650,7 @@ where
 {
     #[inline]
     fn encode_str(&mut self, value: &str) -> Result<()> {
-        write_escaped_label_value(self.writer, value)
+        write::escaped_label_value(self.writer, value)
     }
 
     #[inline]
