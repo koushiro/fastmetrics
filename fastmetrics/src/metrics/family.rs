@@ -630,9 +630,15 @@ mod tests {
                 http_requests.with_or_new(&labels, |_| {});
             },
             |output| {
-                assert!(output.contains("# TYPE http_requests counter"));
-                assert!(output.contains("# HELP http_requests Total HTTP requests"));
-                assert!(output.contains(r#"http_requests_total{method="GET",status="200"} 0"#));
+                assert_eq!(
+                    output,
+                    indoc::indoc! {r#"
+                        # TYPE http_requests counter
+                        # HELP http_requests Total HTTP requests
+                        http_requests_total{method="GET",status="200"} 0
+                        # EOF
+                    "#}
+                );
             },
         );
     }
@@ -788,9 +794,15 @@ mod tests {
                 registry.register("cond_gauge", "Conditional gauge", family.clone()).unwrap();
             },
             |output| {
-                assert!(output.contains("# TYPE cond_gauge gauge\n"));
-                assert!(output.contains(r#"cond_gauge{method="GET",status="200"} 42"#));
-                assert!(!output.contains(r#"method="PUT""#));
+                assert_eq!(
+                    output,
+                    indoc::indoc! {r#"
+                        # TYPE cond_gauge gauge
+                        # HELP cond_gauge Conditional gauge
+                        cond_gauge{method="GET",status="200"} 42
+                        # EOF
+                    "#}
+                );
             },
         );
     }
