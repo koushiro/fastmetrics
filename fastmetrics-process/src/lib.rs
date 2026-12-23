@@ -148,7 +148,7 @@ fn sample(system: &mut System, pid: Pid) -> ProcessSample {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,
-        // Refresh only fields exposed by `ProcessMetrics`, skipping disk/GPU/cmd/env/exe/user reads.
+        // Refresh only fields exposed by `ProcessMetrics`, skipping useless reads.
         ProcessRefreshKind::nothing().with_cpu().with_memory().with_tasks(),
     );
 
