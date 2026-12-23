@@ -5,7 +5,7 @@ use syn::{
     Meta, MetaNameValue, Path, Result, Token, punctuated::Punctuated,
 };
 
-use crate::utils::{StringValue, wrap_in_const};
+use crate::utils::{StringValue, unraw_ident, wrap_in_const};
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
@@ -65,7 +65,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             let name = match &field_attrs.register.rename {
                 Some(rename) => rename.to_token_stream(),
                 None => {
-                    let field_name = field_ident.to_string();
+                    let field_name = unraw_ident(field_ident);
                     let name_lit_str = LitStr::new(&field_name, field_ident.span());
                     quote!(#name_lit_str)
                 },

@@ -2,7 +2,10 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Error, Fields, FieldsNamed, Result};
 
-use crate::{label_attributes::LabelAttributes, utils::wrap_in_const};
+use crate::{
+    label_attributes::LabelAttributes,
+    utils::{unraw_ident, wrap_in_const},
+};
 
 /// Expands `#[derive(LabelSetSchema)]` for structs with named fields.
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
@@ -45,7 +48,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             let field_name_tokens = if let Some(rename) = &attrs.label.rename {
                 rename.to_token_stream()
             } else {
-                let ident_str = ident.to_string();
+                let ident_str = unraw_ident(ident);
                 quote!(#ident_str)
             };
 
