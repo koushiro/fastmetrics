@@ -5,12 +5,10 @@ error: duplicated `rename` attribute
   |                              ^^^^^^^^^^^^
 
 error: duplicated `rename` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:12:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:13:16
    |
-12 | /     #[register(rename = "a")]
-13 | |     #[register(rename = "b")]
-14 | |     counter: Counter,
-   | |____________________^
+13 |     #[register(rename = "b")]
+   |                ^^^^^^^^^^^^
 
 error: duplicated `help` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:19:32
@@ -19,12 +17,10 @@ error: duplicated `help` attribute
    |                                ^^^^^^^^^^^^^^
 
 error: duplicated `help` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:25:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:26:16
    |
-25 | /     #[register(help = "help1")]
-26 | |     #[register(help = "help2")]
-27 | |     counter: Counter,
-   | |____________________^
+26 |     #[register(help = "help2")]
+   |                ^^^^^^^^^^^^^^
 
 error: duplicated `unit` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:32:32
@@ -33,12 +29,10 @@ error: duplicated `unit` attribute
    |                                ^^^^^^^^^^^^^^
 
 error: duplicated `unit` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:38:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:39:16
    |
-38 | /     #[register(unit = "bytes")]
-39 | |     #[register(unit = "bytes")]
-40 | |     counter: Counter,
-   | |____________________^
+39 |     #[register(unit = "bytes")]
+   |                ^^^^^^^^^^^^^^
 
 error: duplicated `unit` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:45:29
@@ -47,12 +41,10 @@ error: duplicated `unit` attribute
    |                             ^^^^^^^^^^^
 
 error: duplicated `unit` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:51:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:52:16
    |
-51 | /     #[register(unit(Bytes))]
-52 | |     #[register(unit(Bytes))]
-53 | |     counter: Counter,
-   | |____________________^
+52 |     #[register(unit(Bytes))]
+   |                ^^^^^^^^^^^
 
 error: duplicated `unit` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:58:32
@@ -61,12 +53,10 @@ error: duplicated `unit` attribute
    |                                ^^^^^^^^^^^
 
 error: duplicated `unit` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:64:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:65:16
    |
-64 | /     #[register(unit = "bytes")]
-65 | |     #[register(unit(Bytes))]
-66 | |     counter: Counter,
-   | |____________________^
+65 |     #[register(unit(Bytes))]
+   |                ^^^^^^^^^^^
 
 error: duplicated `skip` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:71:22
@@ -75,12 +65,10 @@ error: duplicated `skip` attribute
    |                      ^^^^
 
 error: duplicated `skip` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:77:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:78:16
    |
-77 | /     #[register(skip)]
-78 | |     #[register(skip)]
-79 | |     counter: Counter,
-   | |____________________^
+78 |     #[register(skip)]
+   |                ^^^^
 
 error: duplicated `flatten` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:84:25
@@ -89,12 +77,10 @@ error: duplicated `flatten` attribute
    |                         ^^^^^^^
 
 error: duplicated `flatten` attribute
-  --> tests/ui/fail/register/duplicate_attribute.rs:90:5
+  --> tests/ui/fail/register/duplicate_attribute.rs:91:16
    |
-90 | /     #[register(flatten)]
-91 | |     #[register(flatten)]
-92 | |     inner: InnerMetrics,
-   | |_______________________^
+91 |     #[register(flatten)]
+   |                ^^^^^^^
 
 error: duplicated `subsystem` attribute
   --> tests/ui/fail/register/duplicate_attribute.rs:97:34
@@ -103,9 +89,7 @@ error: duplicated `subsystem` attribute
    |                                  ^^^^^^^^^^^^^^^^
 
 error: duplicated `subsystem` attribute
-   --> tests/ui/fail/register/duplicate_attribute.rs:103:5
+   --> tests/ui/fail/register/duplicate_attribute.rs:104:16
     |
-103 | /     #[register(subsystem = "s1")]
-104 | |     #[register(subsystem = "s2")]
-105 | |     inner: InnerMetrics,
-    | |_______________________^
+104 |     #[register(subsystem = "s2")]
+    |                ^^^^^^^^^^^^^^^^

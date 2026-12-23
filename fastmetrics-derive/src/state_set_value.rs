@@ -64,10 +64,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::fastmetrics::metrics::state_set::StateSetValue for #name #ty_generics #where_clause {
             fn variants() -> &'static [Self] {
-                static VARIANTS: &[#name] = &[
-                    #(#variant_list,)*
-                ];
-                VARIANTS
+                &[#(#variant_list,)*]
             }
 
             fn as_str(&self) -> &'static str {

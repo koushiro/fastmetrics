@@ -1,4 +1,4 @@
-error: #[derive(EncodeLabelSet)] can only be used for structs.
+error: #[derive(EncodeLabelSet)] can only be derived for structs with named fields.
  --> tests/ui/fail/encode_label_set/non_struct.rs:5:6
   |
 5 | enum NotAStruct {

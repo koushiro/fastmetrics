@@ -1,71 +1,59 @@
 error: `skip` attribute cannot coexist with other register attributes
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:10:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:10:16
    |
-10 | /     #[register(skip, rename = "should_fail")]
-11 | |     counter: Counter,
-   | |____________________^
+10 |     #[register(skip, rename = "should_fail")]
+   |                ^^^^
 
 error: `skip` attribute cannot coexist with other register attributes
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:17:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:17:16
    |
-17 | /     #[register(skip)]
-18 | |     #[register(rename = "should_fail")]
-19 | |     counter: Counter,
-   | |____________________^
+17 |     #[register(skip)]
+   |                ^^^^
 
 error: `flatten` attribute cannot coexist with other register attributes
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:25:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:25:16
    |
-25 | /     #[register(flatten, rename = "also_fail")]
-26 | |     inner: Inner,
-   | |________________^
+25 |     #[register(flatten, rename = "also_fail")]
+   |                ^^^^^^^
 
 error: `flatten` attribute cannot coexist with other register attributes
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:32:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:32:16
    |
-32 | /     #[register(flatten)]
-33 | |     #[register(rename = "also_fail")]
-34 | |     inner: Inner,
-   | |________________^
+32 |     #[register(flatten)]
+   |                ^^^^^^^
 
 error: `subsystem` attribute cannot coexist with other register attributes
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:40:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:40:16
    |
-40 | /     #[register(subsystem = "inner", unit(Bytes))]
-41 | |     inner: Inner,
-   | |________________^
+40 |     #[register(subsystem = "inner", unit(Bytes))]
+   |                ^^^^^^^^^
 
 error: `subsystem` attribute cannot coexist with other register attributes
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:47:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:47:16
    |
-47 | /     #[register(subsystem = "inner")]
-48 | |     #[register(unit(Bytes))]
-49 | |     inner: Inner,
-   | |________________^
+47 |     #[register(subsystem = "inner")]
+   |                ^^^^^^^^^
 
-error: `flatten` attribute cannot coexist with other register attributes
+error: `skip`, `flatten`, `subsystem` attributes are mutually exclusive
   --> tests/ui/fail/register/exclusive_attr_conflicts.rs:61:22
    |
 61 |     #[register(skip, flatten)]
    |                      ^^^^^^^
 
-error: `subsystem` attribute cannot coexist with other register attributes
+error: `skip`, `flatten`, `subsystem` attributes are mutually exclusive
   --> tests/ui/fail/register/exclusive_attr_conflicts.rs:68:25
    |
 68 |     #[register(flatten, subsystem = "inner")]
-   |                         ^^^^^^^^^^^^^^^^^^^
+   |                         ^^^^^^^^^
 
-error: `skip` attribute cannot coexist with other register attributes
+error: `skip`, `flatten`, `subsystem` attributes are mutually exclusive
   --> tests/ui/fail/register/exclusive_attr_conflicts.rs:75:37
    |
 75 |     #[register(subsystem = "inner", skip)]
    |                                     ^^^^
 
 error: `skip`, `flatten`, `subsystem` attributes are mutually exclusive
-  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:82:5
+  --> tests/ui/fail/register/exclusive_attr_conflicts.rs:83:16
    |
-82 | /     #[register(skip)]
-83 | |     #[register(flatten)]
-84 | |     #[register(subsystem = "inner")]
-85 | |     inner: Inner,
-   | |________________^
+83 |     #[register(flatten)]
+   |                ^^^^^^^

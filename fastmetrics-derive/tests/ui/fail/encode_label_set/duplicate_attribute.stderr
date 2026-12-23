@@ -5,12 +5,10 @@ error: duplicated `rename` attribute
   |                           ^^^^^^^^^^^^
 
 error: duplicated `rename` attribute
-  --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:13:5
+  --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:14:13
    |
-13 | /     #[label(rename = "a")]
-14 | |     #[label(rename = "b")]
-15 | |     a: u8,
-   | |_________^
+14 |     #[label(rename = "b")]
+   |             ^^^^^^^^^^^^
 
 error: duplicated `skip` attribute
   --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:21:19
@@ -19,12 +17,10 @@ error: duplicated `skip` attribute
    |                   ^^^^
 
 error: duplicated `skip` attribute
-  --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:28:5
+  --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:29:13
    |
-28 | /     #[label(skip)]
-29 | |     #[label(skip)]
-30 | |     a: u8,
-   | |_________^
+29 |     #[label(skip)]
+   |             ^^^^
 
 error: duplicated `flatten` attribute
   --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:36:22
@@ -33,9 +29,7 @@ error: duplicated `flatten` attribute
    |                      ^^^^^^^
 
 error: duplicated `flatten` attribute
-  --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:43:5
+  --> tests/ui/fail/encode_label_set/duplicate_attribute.rs:44:13
    |
-43 | /     #[label(flatten)]
-44 | |     #[label(flatten)]
-45 | |     inner: Inner,
-   | |________________^
+44 |     #[label(flatten)]
+   |             ^^^^^^^
