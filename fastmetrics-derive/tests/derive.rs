@@ -123,7 +123,9 @@ fn raw_identifiers_strip_prefix_across_all_derives() {
 
     #[derive(Default, Register)]
     struct RawMetrics {
+        /// Type counter
         r#type: Counter,
+        /// Match family
         r#match: Family<RawLabels, Counter>,
     }
 
@@ -139,19 +141,95 @@ fn raw_identifiers_strip_prefix_across_all_derives() {
     metrics
         .r#match
         .with_or_new(&RawLabels { r#type: RawValue::r#in, r#match: "ok" }, |c| c.inc());
-    metrics
-        .r#match
-        .with_or_new(&RawLabels { r#type: RawValue::r#match, r#match: "ok2" }, |c| c.inc());
 
     let mut output = String::new();
     text::encode(&mut output, &registry, TextProfile::default()).unwrap();
-    assert!(output.contains("type_total 1\n"), "unexpected output:\n{output}");
-    assert!(
-        output.contains(r#"match_total{type="in",match="ok"} 1"#),
-        "unexpected output:\n{output}"
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE match counter
+            # HELP match Match family
+            match_total{type="in",match="ok"} 1
+            # TYPE type counter
+            # HELP type Type counter
+            type_total 1
+            # EOF
+        "#}
     );
-    assert!(
-        output.contains(r#"match_total{type="match",match="ok2"} 1"#),
-        "unexpected output:\n{output}"
+
+    metrics.r#match.clear();
+    metrics
+        .r#match
+        .with_or_new(&RawLabels { r#type: RawValue::r#match, r#match: "ok2" }, |c| c.inc());
+    output.clear();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE match counter
+            # HELP match Match family
+            match_total{type="match",match="ok2"} 1
+            # TYPE type counter
+            # HELP type Type counter
+            type_total 1
+            # EOF
+        "#}
+    );
+}
+
+#[test]
+fn register_derive_does_not_require_register_trait_in_scope() {
+    mod isolated {
+        use fastmetrics::metrics::{counter::Counter, gauge::Gauge};
+
+        #[derive(Default, fastmetrics_derive::Register)]
+        pub struct Outer {
+            /// Bytes processed
+            #[register(unit = "bytes")]
+            pub bytes: Counter,
+            #[register(flatten)]
+            pub flat: Flat,
+            #[register(subsystem = "sub")]
+            pub sub: Sub,
+        }
+
+        #[derive(Default, fastmetrics_derive::Register)]
+        pub struct Flat {
+            /// Flat gauge
+            pub flat_gauge: Gauge,
+        }
+
+        #[derive(Default, fastmetrics_derive::Register)]
+        pub struct Sub {
+            /// Sub counter
+            pub sub_counter: Counter,
+        }
+    }
+
+    let mut registry = Registry::default();
+    let metrics = isolated::Outer::default();
+    metrics.register(&mut registry).unwrap();
+
+    metrics.bytes.inc();
+    metrics.flat.flat_gauge.set(7);
+    metrics.sub.sub_counter.inc_by(3);
+
+    let mut output = String::new();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE bytes_bytes counter
+            # HELP bytes_bytes Bytes processed
+            # UNIT bytes_bytes bytes
+            bytes_bytes_total 1
+            # TYPE flat_gauge gauge
+            # HELP flat_gauge Flat gauge
+            flat_gauge 7
+            # TYPE sub_sub_counter counter
+            # HELP sub_sub_counter Sub counter
+            sub_sub_counter_total 3
+            # EOF
+        "#}
     );
 }

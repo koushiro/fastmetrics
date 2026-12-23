@@ -48,13 +48,13 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                         let subsystem_expr = subsystem_name.to_token_stream();
                         quote! {
                             registry.with_subsystem(#subsystem_expr, |subsystem| {
-                                self.#field_ident.register(subsystem)
+                                ::fastmetrics::registry::Register::register(&self.#field_ident, subsystem)
                             })?;
                         }
                     },
                     None => {
                         quote! {
-                            self.#field_ident.register(registry)?;
+                            ::fastmetrics::registry::Register::register(&self.#field_ident, registry)?;
                         }
                     },
                 });
@@ -93,7 +93,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                             #name,
                             #help,
                             ::fastmetrics::registry::Unit::#unit_variant,
-                            self.#field_ident.clone(),
+                            ::core::clone::Clone::clone(&self.#field_ident),
                         )?;
                     }
                 },
@@ -103,8 +103,10 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                         registry.register_with_unit(
                             #name,
                             #help,
-                            ::fastmetrics::registry::Unit::Other((#unit_expr).into()),
-                            self.#field_ident.clone(),
+                            ::fastmetrics::registry::Unit::Other(
+                                ::core::convert::Into::into(#unit_expr),
+                            ),
+                            ::core::clone::Clone::clone(&self.#field_ident),
                         )?;
                     }
                 },
@@ -113,7 +115,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                         registry.register(
                             #name,
                             #help,
-                            self.#field_ident.clone(),
+                            ::core::clone::Clone::clone(&self.#field_ident),
                         )?;
                     }
                 },
