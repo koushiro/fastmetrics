@@ -1,6 +1,11 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Attribute, DeriveInput, Expr, ExprLit, Lit, LitStr, Result};
+use syn::{Attribute, DeriveInput, Expr, ExprLit, Ident, Lit, LitStr, Result, ext::IdentExt as _};
+
+/// Returns the identifier name with any raw-identifier prefix (`r#`) removed.
+pub fn unraw_ident(ident: &Ident) -> String {
+    ident.unraw().to_string()
+}
 
 /// Wraps the impl block in a "dummy const"
 pub fn wrap_in_const(input: &DeriveInput, impl_block: TokenStream) -> TokenStream {

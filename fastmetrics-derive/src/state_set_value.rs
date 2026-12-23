@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Error, Fields, Result};
 
-use crate::utils::wrap_in_const;
+use crate::utils::{unraw_ident, wrap_in_const};
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
@@ -38,7 +38,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             }
 
             let variant_name = &variant.ident;
-            let variant_str = variant_name.to_string();
+            let variant_str = unraw_ident(variant_name);
 
             Ok((
                 quote! { #name::#variant_name }, // For variants() method

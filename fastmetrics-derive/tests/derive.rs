@@ -1,9 +1,12 @@
 use fastmetrics::{
-    metrics::{counter::Counter, family::Family, histogram::Histogram},
+    format::text::{self, TextProfile},
+    metrics::{counter::Counter, family::Family, histogram::Histogram, state_set::StateSetValue},
     raw::LabelSetSchema,
-    registry::Registry,
+    registry::{Register, Registry},
 };
-use fastmetrics_derive::{EncodeLabelSet, LabelSet, LabelSetSchema};
+use fastmetrics_derive::{
+    EncodeLabelSet, EncodeLabelValue, LabelSet, LabelSetSchema, Register, StateSetValue,
+};
 
 #[allow(dead_code)]
 #[derive(LabelSetSchema)]
@@ -94,4 +97,61 @@ fn registry_validates_visited_label_names() {
 
     let conflict = Family::<ConstConflictLabels, Counter>::default();
     assert!(registry.register("conflict", "help", conflict).is_err());
+}
+
+#[test]
+fn raw_identifiers_strip_prefix_across_all_derives() {
+    #[allow(non_camel_case_types)]
+    #[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+    enum RawValue {
+        r#in,
+        r#match,
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct RawLabels {
+        r#type: RawValue,
+        r#match: &'static str,
+    }
+
+    #[allow(non_camel_case_types)]
+    #[derive(PartialEq, StateSetValue)]
+    enum RawState {
+        r#async,
+        r#await,
+    }
+
+    #[derive(Default, Register)]
+    struct RawMetrics {
+        r#type: Counter,
+        r#match: Family<RawLabels, Counter>,
+    }
+
+    assert_eq!(collect_names::<RawLabels>(), ["type", "match"]);
+    assert_eq!(RawState::r#async.as_str(), "async");
+    assert_eq!(RawState::r#await.as_str(), "await");
+
+    let mut registry = Registry::default();
+    let metrics = RawMetrics::default();
+    metrics.register(&mut registry).unwrap();
+
+    metrics.r#type.inc();
+    metrics
+        .r#match
+        .with_or_new(&RawLabels { r#type: RawValue::r#in, r#match: "ok" }, |c| c.inc());
+    metrics
+        .r#match
+        .with_or_new(&RawLabels { r#type: RawValue::r#match, r#match: "ok2" }, |c| c.inc());
+
+    let mut output = String::new();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert!(output.contains("type_total 1\n"), "unexpected output:\n{output}");
+    assert!(
+        output.contains(r#"match_total{type="in",match="ok"} 1"#),
+        "unexpected output:\n{output}"
+    );
+    assert!(
+        output.contains(r#"match_total{type="match",match="ok2"} 1"#),
+        "unexpected output:\n{output}"
+    );
 }
