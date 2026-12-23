@@ -233,3 +233,96 @@ fn register_derive_does_not_require_register_trait_in_scope() {
         "#}
     );
 }
+
+#[test]
+fn cfg_attributes_are_forwarded_across_all_derives() {
+    #[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+    enum CfgValue {
+        #[cfg(test)]
+        Active,
+        #[cfg(not(test))]
+        Disabled,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct CfgExtra {
+        region: &'static str,
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct CfgLabels {
+        #[cfg(test)]
+        status: CfgValue,
+        #[cfg(not(test))]
+        disabled: &'static str,
+        #[cfg(not(test))]
+        #[label(flatten)]
+        disabled_extra: CfgExtra,
+    }
+
+    #[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+    struct AllDisabledLabels {
+        #[cfg(not(test))]
+        only: &'static str,
+    }
+
+    #[derive(Debug, PartialEq, StateSetValue)]
+    enum CfgState {
+        #[cfg(test)]
+        Ready,
+        #[cfg(not(test))]
+        Disabled,
+    }
+
+    #[allow(dead_code)]
+    #[derive(Default, Register)]
+    struct CfgSub {
+        /// Sub counter
+        counter: Counter,
+    }
+
+    #[derive(Default, Register)]
+    struct CfgMetrics {
+        /// Active family
+        #[cfg(test)]
+        requests: Family<CfgLabels, Counter>,
+        #[cfg(not(test))]
+        disabled_counter: Counter,
+        #[cfg(not(test))]
+        #[register(subsystem = "disabled")]
+        disabled_sub: CfgSub,
+    }
+
+    #[derive(Default, Register)]
+    struct AllDisabledMetrics {
+        #[cfg(not(test))]
+        disabled_counter: Counter,
+    }
+
+    assert_eq!(collect_names::<CfgLabels>(), ["status"]);
+    assert!(collect_names::<AllDisabledLabels>().is_empty());
+    assert_eq!(CfgState::variants(), &[CfgState::Ready]);
+    assert_eq!(CfgState::Ready.as_str(), "Ready");
+
+    let mut registry = Registry::default();
+    let metrics = CfgMetrics::default();
+    metrics.register(&mut registry).unwrap();
+    AllDisabledMetrics::default().register(&mut registry).unwrap();
+
+    metrics
+        .requests
+        .with_or_new(&CfgLabels { status: CfgValue::Active }, |c| c.inc());
+
+    let mut output = String::new();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE requests counter
+            # HELP requests Active family
+            requests_total{status="Active"} 1
+            # EOF
+        "#}
+    );
+}

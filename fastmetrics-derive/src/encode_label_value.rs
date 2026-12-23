@@ -2,7 +2,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Error, Fields, Result, parse_quote};
 
-use crate::utils::{unraw_ident, wrap_in_const};
+use crate::utils::{cfg_attributes, unraw_ident, wrap_in_const};
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
@@ -30,8 +30,10 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                     }
 
                     let variant_str = unraw_ident(variant_name);
+                    let cfg_attrs = cfg_attributes(&variant.attrs);
 
                     Ok(quote! {
+                        #(#cfg_attrs)*
                         #name::#variant_name => encoder.encode_str(&#variant_str)?
                     })
                 })
@@ -41,6 +43,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                 #[automatically_derived]
                 impl #impl_generics ::fastmetrics::encoder::EncodeLabelValue for #name #ty_generics #where_clause {
                     fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelValueEncoder) -> ::fastmetrics::error::Result<()> {
+                        let _ = &encoder;
                         match self {
                             #(#variant_arms,)*
                         }
