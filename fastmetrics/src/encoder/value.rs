@@ -29,6 +29,8 @@ impl UnknownValue {
 pub enum GaugeValue {
     /// A 64-bit signed integer value.
     I64(i64),
+    /// A 64-bit unsigned integer value.
+    U64(u64),
     /// A 32-bit floating point value.
     F32(f32),
     /// A 64-bit floating point value.
@@ -41,6 +43,7 @@ impl GaugeValue {
     pub const fn as_f64(self) -> f64 {
         match self {
             Self::I64(value) => value as f64,
+            Self::U64(value) => value as f64,
             Self::F32(value) => value as f64,
             Self::F64(value) => value,
         }
@@ -110,6 +113,8 @@ impl_from_value!(UnknownValue {
 impl_from_value!(GaugeValue {
     i64 => I64;
     i32, isize => I64 as i64;
+    u64 => U64;
+    u32, usize => U64 as u64;
     f32 => F32;
     f64 => F64;
 });

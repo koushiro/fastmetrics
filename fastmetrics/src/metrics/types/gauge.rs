@@ -4,8 +4,10 @@
 //!
 //! ## Overflow/underflow behavior
 //!
-//! - Integer gauges (`i32`, `i64`, `isize`) use **wrapping** arithmetic for `inc*`/`dec*` on
-//!   overflow/underflow by default. If you need clamping behavior, use the `saturating_*` methods.
+//! - Integer gauges (`i32`, `i64`, `isize`, `u32`, `u64`, `usize`) use **wrapping** arithmetic for
+//!   `inc*`/`dec*` on overflow/underflow by default (for unsigned gauges, underflowing below `0`
+//!   wraps around to the type's maximum value). If you need clamping behavior, use the
+//!   `saturating_*` methods.
 //! - Floating-point gauges follow IEEE-754 semantics (they do not saturate; results may become
 //!   `inf`/`-inf`/`NaN`).
 
@@ -42,6 +44,10 @@ impl_gauge_value_for! {
     i32 => AtomicI32;
     i64 => AtomicI64;
     isize => AtomicIsize;
+
+    u32 => AtomicU32;
+    u64 => AtomicU64;
+    usize => AtomicUsize;
 
     f32 => AtomicF32;
     f64 => AtomicF64;
@@ -80,7 +86,7 @@ macro_rules! impl_saturating_gauge_value_for_integer {
     };
 }
 
-impl_saturating_gauge_value_for_integer! { i32, i64, isize }
+impl_saturating_gauge_value_for_integer! { i32, i64, isize, u32, u64, usize }
 
 /// Open Metrics [`Gauge`] metric, which is used to record current measurements,
 /// such as bytes of memory currently used or the number of items in a queue.
@@ -455,6 +461,43 @@ mod tests {
 
         gauge.saturating_dec();
         assert_eq!(gauge.get(), 12);
+
+        // unsigned gauge saturates at 0 and u64::MAX
+        let unsigned = Gauge::<u64>::new(0);
+
+        unsigned.saturating_dec();
+        assert_eq!(unsigned.get(), 0);
+
+        unsigned.saturating_dec_by(10);
+        assert_eq!(unsigned.get(), 0);
+
+        unsigned.set(u64::MAX - 2);
+        unsigned.saturating_inc_by(5);
+        assert_eq!(unsigned.get(), u64::MAX);
+
+        unsigned.saturating_inc();
+        assert_eq!(unsigned.get(), u64::MAX);
+    }
+
+    #[test]
+    fn test_unsigned_gauges() {
+        let g_u32 = Gauge::<u32>::new(10);
+        g_u32.inc_by(5);
+        g_u32.dec_by(3);
+        assert_eq!(g_u32.get(), 12);
+
+        let g_u64 = Gauge::<u64>::new(u64::MAX);
+        assert_eq!(g_u64.get(), u64::MAX);
+
+        let g_usize = Gauge::<usize>::default();
+        g_usize.set(42);
+        assert_eq!(g_usize.get(), 42);
+
+        let const_u64 = ConstGauge::new(u64::MAX);
+        assert_eq!(const_u64.get(), u64::MAX);
+
+        let lazy_u64 = LazyGauge::new(|| u64::MAX);
+        assert_eq!(lazy_u64.fetch(), u64::MAX);
     }
 
     #[test]
@@ -547,6 +590,22 @@ mod tests {
                     my_gauge 42
                     # EOF
                 "#};
+                assert_eq!(expected, output);
+            },
+        );
+
+        check_text_encoding(
+            |registry| {
+                let gauge = Gauge::<u64>::new(u64::MAX);
+                registry.register("my_u64_gauge", "Unsigned gauge help", gauge).unwrap();
+            },
+            |output| {
+                let expected = indoc::formatdoc! {r#"
+                    # TYPE my_u64_gauge gauge
+                    # HELP my_u64_gauge Unsigned gauge help
+                    my_u64_gauge {}
+                    # EOF
+                "#, u64::MAX};
                 assert_eq!(expected, output);
             },
         );

@@ -444,6 +444,7 @@ where
     fn encode_gauge(&mut self, value: GaugeValue, timestamp: Option<Duration>) -> Result<()> {
         self.write_sample(self.metric_name, "", timestamp, |writer| match value {
             GaugeValue::I64(v) => write::i64(writer, v),
+            GaugeValue::U64(v) => write::u64(writer, v),
             GaugeValue::F32(v) => write::f32(writer, v),
             GaugeValue::F64(v) => write::f64(writer, v),
         })

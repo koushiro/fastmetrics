@@ -26,16 +26,16 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 /// `registry.with_subsystem("process", |r| metrics.register(r))?`.
 #[derive(Clone)]
 pub struct ProcessMetrics {
-    pid: ConstGauge<i64>,
+    pid: ConstGauge<u32>,
     cpu_seconds_total: LazyCounter<f64>,
     cpu_usage_percent: LazyGauge<f32>,
-    resident_memory_bytes: LazyGauge<i64>,
-    virtual_memory_bytes: LazyGauge<i64>,
-    start_time_seconds: LazyGauge<i64>,
-    run_time_seconds: LazyGauge<i64>,
-    open_fds: LazyGauge<i64>,
-    max_fds: LazyGauge<i64>,
-    threads: LazyGauge<i64>,
+    resident_memory_bytes: LazyGauge<u64>,
+    virtual_memory_bytes: LazyGauge<u64>,
+    start_time_seconds: LazyGauge<u64>,
+    run_time_seconds: LazyGauge<u64>,
+    open_fds: LazyGauge<usize>,
+    max_fds: LazyGauge<usize>,
+    threads: LazyGauge<usize>,
 }
 
 static PROCESS_SAMPLER: LazyLock<ProcessSampler> = LazyLock::new(ProcessSampler::new);
@@ -44,7 +44,7 @@ impl Default for ProcessMetrics {
     fn default() -> Self {
         let group: LazyGroup<ProcessSample> = LazyGroup::new(|| PROCESS_SAMPLER.sample());
         Self {
-            pid: ConstGauge::new(PROCESS_SAMPLER.pid.as_u32() as i64),
+            pid: ConstGauge::new(PROCESS_SAMPLER.pid.as_u32()),
             cpu_seconds_total: group.counter(|s| s.cpu_seconds_total),
             cpu_usage_percent: group.gauge(|s| s.cpu_usage_percent),
             resident_memory_bytes: group.gauge(|s| s.resident_memory_bytes),
@@ -114,13 +114,13 @@ impl Register for ProcessMetrics {
 struct ProcessSample {
     cpu_seconds_total: f64,
     cpu_usage_percent: f32,
-    resident_memory_bytes: i64,
-    virtual_memory_bytes: i64,
-    start_time_seconds: i64,
-    run_time_seconds: i64,
-    open_fds: i64,
-    max_fds: i64,
-    threads: i64,
+    resident_memory_bytes: u64,
+    virtual_memory_bytes: u64,
+    start_time_seconds: u64,
+    run_time_seconds: u64,
+    open_fds: usize,
+    max_fds: usize,
+    threads: usize,
 }
 
 struct ProcessSampler {
@@ -148,7 +148,7 @@ fn sample(system: &mut System, pid: Pid) -> ProcessSample {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         true,
-        // Refresh only fields exposed by `ProcessMetrics`, skipping disk/GPU/cmd/env/exe/user reads.
+        // Refresh only fields exposed by `ProcessMetrics`, skipping useless reads.
         ProcessRefreshKind::nothing().with_cpu().with_memory().with_tasks(),
     );
 
@@ -159,17 +159,12 @@ fn sample(system: &mut System, pid: Pid) -> ProcessSample {
     ProcessSample {
         cpu_seconds_total: process.accumulated_cpu_time() as f64 / 1_000.0,
         cpu_usage_percent: process.cpu_usage(),
-        resident_memory_bytes: u64_to_i64_saturating(process.memory()),
-        virtual_memory_bytes: u64_to_i64_saturating(process.virtual_memory()),
-        start_time_seconds: u64_to_i64_saturating(process.start_time()),
-        run_time_seconds: u64_to_i64_saturating(process.run_time()),
-        open_fds: process.open_files().unwrap_or(0) as i64,
-        max_fds: process.open_files_limit().unwrap_or(0) as i64,
-        threads: process.tasks().map(|t| t.len()).unwrap_or(0) as i64,
+        resident_memory_bytes: process.memory(),
+        virtual_memory_bytes: process.virtual_memory(),
+        start_time_seconds: process.start_time(),
+        run_time_seconds: process.run_time(),
+        open_fds: process.open_files().unwrap_or(0),
+        max_fds: process.open_files_limit().unwrap_or(0),
+        threads: process.tasks().map(|t| t.len()).unwrap_or(0),
     }
-}
-
-#[inline]
-fn u64_to_i64_saturating(v: u64) -> i64 {
-    if v > i64::MAX as u64 { i64::MAX } else { v as i64 }
 }
