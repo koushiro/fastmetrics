@@ -24,4 +24,5 @@ syn = "3"
 
 [dev-dependencies]
 fastmetrics = { path = "../fastmetrics" }
+indoc = "2.0"
 trybuild = "1"
