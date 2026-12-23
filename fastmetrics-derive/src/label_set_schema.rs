@@ -31,17 +31,15 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         .map(|field| Ok((field, LabelAttributes::parse(field)?)))
         .collect::<Result<Vec<_>>>()?;
 
-    let push_stmts = parsed_fields.iter().map(|(field, attrs)| {
+    let visit_stmts = parsed_fields.iter().map(|(field, attrs)| {
         let ident = field.ident.as_ref().expect("fields must be named");
 
         if attrs.label.skip {
-            quote! { /*  skip */ }
+            quote! { /* skip */ }
         } else if attrs.label.flatten {
             let ty = &field.ty;
             quote! {
-                if let Some(schema) = <#ty as ::fastmetrics::raw::LabelSetSchema>::names() {
-                    names.extend(schema.iter().copied());
-                }
+                <#ty as ::fastmetrics::raw::LabelSetSchema>::for_each_name(f);
             }
         } else {
             let field_name_tokens = if let Some(rename) = &attrs.label.rename {
@@ -52,32 +50,17 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             };
 
             quote! {
-                names.push(#field_name_tokens);
+                f(#field_name_tokens);
             }
         }
     });
 
-    let names_body = quote! {{
-        let mut names: ::std::vec::Vec<&'static str> = ::std::vec::Vec::new();
-        #(#push_stmts)*
-        names
-    }};
-
     let impl_block = quote! {
         #[automatically_derived]
         impl #impl_generics ::fastmetrics::raw::LabelSetSchema for #name #ty_generics #where_clause {
-            fn names() -> Option<&'static [&'static str]> {
-                static NAMES: ::std::sync::OnceLock<Option<&'static [&'static str]>> =
-                    ::std::sync::OnceLock::new();
-
-                *NAMES.get_or_init(|| {
-                    let names = #names_body;
-                    if names.is_empty() {
-                        None
-                    } else {
-                        Some(::std::boxed::Box::leak(names.into_boxed_slice()))
-                    }
-                })
+            fn for_each_name(f: &mut dyn ::core::ops::FnMut(&str)) {
+                let _ = &f;
+                #(#visit_stmts)*
             }
         }
     };

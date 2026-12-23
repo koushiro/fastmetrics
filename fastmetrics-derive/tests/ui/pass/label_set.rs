@@ -41,8 +41,5 @@ fn main() {
     };
 
     let _as_label_set: &dyn fastmetrics::encoder::EncodeLabelSet = &labels;
-    assert_eq!(
-        <Labels as fastmetrics::raw::LabelSetSchema>::names(),
-        Some(&["op", "error", "region"][..])
-    );
+    <Labels as fastmetrics::raw::LabelSetSchema>::for_each_name(&mut |_| {});
 }

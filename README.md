@@ -58,8 +58,9 @@ struct Labels {
 }
 
 impl LabelSetSchema for Labels {
-    fn names() -> Option<&'static [&'static str]> {
-        Some(&["method", "status"])
+    fn for_each_name(f: &mut dyn FnMut(&str)) {
+        f("method");
+        f("status");
     }
 }
 

@@ -11,17 +11,15 @@
 ///
 /// Implement this trait for every label set structure.
 pub trait LabelSetSchema {
-    /// Returns the canonical label names for this schema.
+    /// Calls `f` with each canonical label name declared by this schema in order.
     ///
-    /// A return value of `None` means the schema carries no labels.
-    fn names() -> Option<&'static [&'static str]>;
+    /// Schemas without labels (such as `()`) perform no calls to `f`.
+    fn for_each_name(f: &mut dyn FnMut(&str));
 }
 
 /// Types that do not carry any labels can simply rely on the unit type `()` implementation.
 impl LabelSetSchema for () {
-    fn names() -> Option<&'static [&'static str]> {
-        None
-    }
+    fn for_each_name(_f: &mut dyn FnMut(&str)) {}
 }
 
 /// Declares the label set schema associated with a metric type.
