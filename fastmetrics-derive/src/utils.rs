@@ -7,6 +7,12 @@ pub fn unraw_ident(ident: &Ident) -> String {
     ident.unraw().to_string()
 }
 
+/// Collects `#[cfg(...)]` attributes so generated code mirrors conditional compilation on fields
+/// and enum variants.
+pub fn cfg_attributes(attrs: &[Attribute]) -> Vec<&Attribute> {
+    attrs.iter().filter(|attr| attr.path().is_ident("cfg")).collect()
+}
+
 /// Wraps the impl block in a "dummy const"
 pub fn wrap_in_const(input: &DeriveInput, impl_block: TokenStream) -> TokenStream {
     let attrs = input.attrs.iter().filter(|attr| is_lint_attribute(attr));

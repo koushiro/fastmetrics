@@ -5,7 +5,7 @@ use syn::{
     Meta, MetaNameValue, Path, Result, Token, punctuated::Punctuated,
 };
 
-use crate::utils::{StringValue, unraw_ident, wrap_in_const};
+use crate::utils::{StringValue, cfg_attributes, unraw_ident, wrap_in_const};
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
     let name = &input.ident;
@@ -32,10 +32,11 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         .map(|field| {
             let field_ident = field.ident.as_ref().expect("fields must be named");
             let field_attrs = FieldAttributes::parse(field)?;
+            let cfg_attrs = cfg_attributes(&field.attrs);
 
             // #[register(skip)] -> no encoding for this field
             if field_attrs.register.skip {
-                return Ok(quote! { /* skip */ });
+                return Ok(quote! {});
             }
 
             // #[register(flatten)] or #[register(subsystem)] -> encode nested or subsystem metrics
@@ -47,6 +48,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                     Some(subsystem_name) => {
                         let subsystem_expr = subsystem_name.to_token_stream();
                         quote! {
+                            #(#cfg_attrs)*
                             registry.with_subsystem(#subsystem_expr, |subsystem| {
                                 ::fastmetrics::registry::Register::register(&self.#field_ident, subsystem)
                             })?;
@@ -54,6 +56,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                     },
                     None => {
                         quote! {
+                            #(#cfg_attrs)*
                             ::fastmetrics::registry::Register::register(&self.#field_ident, registry)?;
                         }
                     },
@@ -89,6 +92,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             let body = match &field_attrs.register.unit {
                 Some(UnitValue::Path(unit_variant)) => {
                     quote! {
+                        #(#cfg_attrs)*
                         registry.register_with_unit(
                             #name,
                             #help,
@@ -100,6 +104,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                 Some(UnitValue::StringValue(unit_str)) => {
                     let unit_expr = unit_str.to_token_stream();
                     quote! {
+                        #(#cfg_attrs)*
                         registry.register_with_unit(
                             #name,
                             #help,
@@ -112,6 +117,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
                 },
                 None => {
                     quote! {
+                        #(#cfg_attrs)*
                         registry.register(
                             #name,
                             #help,
@@ -129,6 +135,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::fastmetrics::registry::Register for #name #ty_generics #where_clause {
             fn register(&self, registry: &mut ::fastmetrics::registry::Registry) -> ::core::result::Result<(), ::fastmetrics::error::Error> {
+                let _ = &registry;
                 #(#register_stmts)*
 
                 ::core::result::Result::Ok(())

@@ -4,7 +4,7 @@ use syn::{Data, DeriveInput, Error, Fields, FieldsNamed, Result};
 
 use crate::{
     label_attributes::LabelAttributes,
-    utils::{unraw_ident, wrap_in_const},
+    utils::{cfg_attributes, unraw_ident, wrap_in_const},
 };
 
 /// Expands `#[derive(LabelSetSchema)]` for structs with named fields.
@@ -36,12 +36,14 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
 
     let visit_stmts = parsed_fields.iter().map(|(field, attrs)| {
         let ident = field.ident.as_ref().expect("fields must be named");
+        let cfg_attrs = cfg_attributes(&field.attrs);
 
         if attrs.label.skip {
-            quote! { /* skip */ }
+            quote! {}
         } else if attrs.label.flatten {
             let ty = &field.ty;
             quote! {
+                #(#cfg_attrs)*
                 <#ty as ::fastmetrics::raw::LabelSetSchema>::for_each_name(f);
             }
         } else {
@@ -53,6 +55,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             };
 
             quote! {
+                #(#cfg_attrs)*
                 f(#field_name_tokens);
             }
         }

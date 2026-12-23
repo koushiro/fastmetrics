@@ -4,7 +4,7 @@ use syn::{Data, DeriveInput, Error, Fields, FieldsNamed, Result};
 
 use crate::{
     label_attributes::LabelAttributes,
-    utils::{unraw_ident, wrap_in_const},
+    utils::{cfg_attributes, unraw_ident, wrap_in_const},
 };
 
 pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
@@ -37,6 +37,7 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         .iter()
         .map(|(field, attrs)| {
             let ident = field.ident.as_ref().expect("fields must be named");
+            let cfg_attrs = cfg_attributes(&field.attrs);
 
             // #[label(skip)] -> no encoding for this field
             if attrs.label.skip {
@@ -46,7 +47,8 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             // #[label(flatten)] -> encode nested label set
             if attrs.label.flatten {
                 return Ok(quote! {
-                    ::fastmetrics::encoder::EncodeLabelSet::encode(&self.#ident, encoder)?
+                    #(#cfg_attrs)*
+                    ::fastmetrics::encoder::EncodeLabelSet::encode(&self.#ident, encoder)?;
                 });
             }
 
@@ -59,7 +61,8 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
             };
 
             Ok(quote! {
-                encoder.encode(#field_name_tokens, &self.#ident)?
+                #(#cfg_attrs)*
+                encoder.encode(#field_name_tokens, &self.#ident)?;
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -69,7 +72,8 @@ pub fn expand_derive(input: &DeriveInput) -> Result<TokenStream> {
         #[automatically_derived]
         impl #impl_generics ::fastmetrics::encoder::EncodeLabelSet for #name #ty_generics #where_clause {
             fn encode(&self, encoder: &mut dyn ::fastmetrics::encoder::LabelSetEncoder) -> ::fastmetrics::error::Result<()> {
-                #(#encode_stmts;)*
+                let _ = &encoder;
+                #(#encode_stmts)*
 
                 ::core::result::Result::Ok(())
             }
