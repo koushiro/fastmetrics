@@ -148,7 +148,11 @@ where
         self.writer.write_str("# HELP ")?;
         self.write_metric_name(metric_name, quoted)?;
         self.writer.write_str(" ")?;
-        write::escaped_help(self.writer, help)?;
+        if self.config.escape_help_quotes {
+            write::escaped_quoted(self.writer, help)?;
+        } else {
+            write::escaped_help(self.writer, help)?;
+        }
         self.writer.write_str("\n")?;
         Ok(())
     }

@@ -186,7 +186,6 @@ where
 /// Returns `Ok(metric)` if registration succeeds, or [`Error`] if:
 /// - A same metric already exists
 /// - The metric name violates the OpenMetrics metric name rules
-/// - The help text violates the OpenMetrics escaped-string rules
 ///
 /// # Examples
 ///
@@ -280,7 +279,6 @@ where
 /// Returns `Ok(metric)` if registration succeeds, or [`Error`] if:
 /// - A same metric already exists
 /// - The metric name violates the OpenMetrics metric name rules
-/// - The help text violates the OpenMetrics escaped-string rules
 /// - The unit format is invalid (custom units must use characters allowed by the metric name ABNF)
 /// - The metric type doesn't support units (StateSet, Info, Unknown types must have empty units)
 ///
@@ -411,7 +409,6 @@ where
 /// Returns `Ok(metric)` if registration succeeds, or [`Error`] if:
 /// - A same metric already exists
 /// - The metric name violates the OpenMetrics metric name rules
-/// - The help text violates the OpenMetrics escaped-string rules
 /// - The unit format is invalid (custom units must use characters allowed by the metric name ABNF)
 /// - The metric type doesn't support units (StateSet, Info, Unknown types must have empty units)
 ///
