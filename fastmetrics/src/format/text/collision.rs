@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::{
     config::ProfileConfig,
-    names::{counter_created_base_name, escape_metric_name},
+    names::{escape_metric_name, family_base_name},
 };
 use crate::{
     error::{Error, Result},
@@ -93,7 +93,9 @@ pub(super) fn check_family_names(registry: &Registry, config: ProfileConfig) -> 
         }
 
         let canonical_name = metric_name.as_ref();
-        let escaped_name = escape_metric_name(canonical_name, config.name_policy)?.into_owned();
+        let metric_type = entry.metadata.metric_type();
+        let family_base = family_base_name(canonical_name, metric_type, config);
+        let escaped_name = escape_metric_name(family_base, config.name_policy)?.into_owned();
 
         if let Some(&existing_name) = escaped_family_to_canonical.get(&escaped_name) {
             if existing_name != canonical_name {
@@ -110,7 +112,7 @@ pub(super) fn check_family_names(registry: &Registry, config: ProfileConfig) -> 
             &mut escaped_sample_to_canonical,
             canonical_name,
             &escaped_name,
-            entry.metadata.metric_type(),
+            metric_type,
             config,
         )?;
     }
@@ -147,16 +149,14 @@ fn check_escaped_sample_names<'r>(
             record(format!("{escaped_name}_info"))?;
         },
         MetricType::Counter => {
-            if config.append_counter_total_suffix && !canonical_name.ends_with("_total") {
+            if config.append_counter_total_suffix && canonical_name != "_total" {
                 record(format!("{escaped_name}_total"))?;
             } else {
                 record(escaped_name.to_owned())?;
             }
 
             if config.emit_created_series {
-                let base =
-                    counter_created_base_name(canonical_name, escaped_name, config.name_policy)?;
-                record(format!("{base}_created"))?;
+                record(format!("{escaped_name}_created"))?;
             }
         },
         MetricType::Histogram => {

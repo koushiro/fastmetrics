@@ -65,11 +65,15 @@ fn prometheus_profile_maps_unknown_to_untyped() {
 }
 
 #[test]
-fn openmetrics_counter_does_not_double_total_suffix() {
+fn openmetrics_counter_normalizes_total_suffix_and_preserves_prometheus() {
     let mut registry = Registry::default();
     let counter = <Counter>::with_created(Duration::from_secs(1700000000));
     registry.register("request_total", "Total requests", counter.clone()).unwrap();
     counter.inc();
+
+    let bare_total = <Counter>::with_created(Duration::from_secs(1700000000));
+    registry.register("_total", "Bare total counter", bare_total.clone()).unwrap();
+    bare_total.inc();
 
     let mut output = String::new();
     encode(
@@ -82,11 +86,90 @@ fn openmetrics_counter_does_not_double_total_suffix() {
     assert_eq!(
         output,
         indoc::indoc! {r#"
-            # TYPE request_total counter
-            # HELP request_total Total requests
+            # TYPE _total counter
+            # HELP _total Bare total counter
+            _total 1
+            _total_created 1700000000
+            # TYPE request counter
+            # HELP request Total requests
             request_total 1
             request_created 1700000000
             # EOF
+        "#}
+    );
+
+    output.clear();
+    encode(&mut output, &registry, TextProfile::PrometheusV0_0_4).unwrap();
+
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE _total counter
+            # HELP _total Bare total counter
+            _total 1
+            # TYPE request_total counter
+            # HELP request_total Total requests
+            request_total 1
+        "#}
+    );
+}
+
+#[test]
+fn openmetrics_counter_total_normalization_with_escaping_schemes() {
+    let mut registry = Registry::builder().with_name_rule(NameRule::Utf8).build().unwrap();
+    let counter = <Counter>::with_created(Duration::from_secs(1700000000));
+    counter.inc();
+    registry.register("rpc.calls_total", "Total RPC calls", counter).unwrap();
+
+    let mut output = String::new();
+    encode(
+        &mut output,
+        &registry,
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Dots },
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE rpc_dot_calls counter
+            # HELP rpc_dot_calls Total RPC calls
+            rpc_dot_calls_total 1
+            rpc_dot_calls_created 1700000000
+            # EOF
+        "#}
+    );
+
+    output.clear();
+    encode(
+        &mut output,
+        &registry,
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Values },
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE U__rpc_2E_calls counter
+            # HELP U__rpc_2E_calls Total RPC calls
+            U__rpc_2E_calls_total 1
+            U__rpc_2E_calls_created 1700000000
+            # EOF
+        "#}
+    );
+
+    output.clear();
+    encode(
+        &mut output,
+        &registry,
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Dots },
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE rpc_dot_calls__total counter
+            # HELP rpc_dot_calls__total Total RPC calls
+            rpc_dot_calls__total 1
         "#}
     );
 }
@@ -108,7 +191,24 @@ fn openmetrics_counter_suffix_normalization_rejects_collisions() {
     .unwrap_err();
 
     assert_eq!(err.kind(), ErrorKind::Duplicated);
-    assert_eq!(err.message(), "metric sample names collide after escaping");
+    assert_eq!(err.message(), "metric family names collide after escaping");
+
+    let mut registry = Registry::builder().with_name_rule(NameRule::Utf8).build().unwrap();
+    registry.register("request-a", "Active requests", <Gauge>::default()).unwrap();
+    registry
+        .register("request/a_total", "Total requests", <Counter>::default())
+        .unwrap();
+
+    output.clear();
+    let err = encode(
+        &mut output,
+        &registry,
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+    )
+    .unwrap_err();
+
+    assert_eq!(err.kind(), ErrorKind::Duplicated);
+    assert_eq!(err.message(), "metric family names collide after escaping");
 }
 
 #[test]
@@ -346,8 +446,8 @@ fn v1_allow_utf8_quotes_no_label_and_suffixed_metrics() {
             # HELP "http.requests" Total requests
             {"http.requests_total"} 1
             {"http.requests_created"} 1700000000
-            # TYPE "rpc.calls_total" counter
-            # HELP "rpc.calls_total" Total RPC calls
+            # TYPE "rpc.calls" counter
+            # HELP "rpc.calls" Total RPC calls
             {"rpc.calls_total"} 1
             {"rpc.calls_created"} 1700000000
             # TYPE "指标" unknown
