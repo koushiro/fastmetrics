@@ -178,19 +178,14 @@ impl Error {
         &self.0.context
     }
 
-    /// Add more context in error.
-    pub(crate) fn with_context(mut self, key: &'static str, value: impl ToString) -> Self {
+    /// Attaches a structured key-value context entry to this error.
+    pub fn with_context(mut self, key: &'static str, value: impl fmt::Display) -> Self {
         self.0.context.push((key, value.to_string()));
         self
     }
 
-    /// Set source for error.
-    ///
-    /// # Notes
-    ///
-    /// If the source has been set, we will raise a debug assertion failure here.
-    pub(crate) fn set_source(mut self, src: impl Into<ErrorSource>) -> Self {
-        debug_assert!(self.0.source.is_none(), "the source error has been set");
+    /// Attaches an underlying source error to this error.
+    pub fn with_source(mut self, src: impl Into<ErrorSource>) -> Self {
         self.0.source = Some(src.into());
         self
     }
@@ -198,6 +193,6 @@ impl Error {
 
 impl From<fmt::Error> for Error {
     fn from(err: fmt::Error) -> Self {
-        Self::unexpected("failed to encode text").set_source(err)
+        Self::unexpected("failed to encode text").with_source(err)
     }
 }

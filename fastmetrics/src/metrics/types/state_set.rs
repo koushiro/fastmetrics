@@ -121,11 +121,11 @@ impl<T: StateSetValue> StateSet<T> {
     }
 }
 
-impl<T: StateSetValue> TypedMetric for StateSet<T> {
+impl<T> TypedMetric for StateSet<T> {
     const TYPE: MetricType = MetricType::StateSet;
 }
 
-impl<T: StateSetValue> MetricLabelSet for StateSet<T> {
+impl<T> MetricLabelSet for StateSet<T> {
     type LabelSet = ();
 }
 
@@ -179,19 +179,20 @@ impl<T: StateSetValue> EncodeMetric for StateSet<T> {
 ///     ("Failed", false),
 /// ]);
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ConstStateSet<T> {
     state: T,
 }
 
 impl<T: StateSetValue> ConstStateSet<T> {
     /// Creates a [`ConstStateSet`] with the given initial state.
-    pub fn new(initial_state: T) -> Self {
+    pub const fn new(initial_state: T) -> Self {
         Self { state: initial_state }
     }
 
     /// Gets the current state.
-    pub fn get(&self) -> &T {
+    #[inline]
+    pub const fn get(&self) -> &T {
         &self.state
     }
 
@@ -202,11 +203,11 @@ impl<T: StateSetValue> ConstStateSet<T> {
     }
 }
 
-impl<T: StateSetValue> TypedMetric for ConstStateSet<T> {
+impl<T> TypedMetric for ConstStateSet<T> {
     const TYPE: MetricType = MetricType::StateSet;
 }
 
-impl<T: StateSetValue> MetricLabelSet for ConstStateSet<T> {
+impl<T> MetricLabelSet for ConstStateSet<T> {
     type LabelSet = ();
 }
 
