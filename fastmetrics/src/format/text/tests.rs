@@ -373,6 +373,98 @@ fn v1_allow_utf8_quotes_utf8_metric_and_label_names() {
 }
 
 #[test]
+fn v1_allow_utf8_escapes_special_chars_in_metric_and_label_names() {
+    let mut registry = Registry::builder()
+        .with_name_rule(NameRule::Utf8)
+        .with_const_labels([("a \"b\"\n\\{=},", "v")])
+        .build()
+        .unwrap();
+
+    let counter = <Counter>::default();
+    counter.inc();
+    registry
+        .register("http \"req\"\n\\{=},", "UTF-8 special chars", counter)
+        .unwrap();
+
+    let mut output = String::new();
+    encode(
+        &mut output,
+        &registry,
+        TextProfile::OpenMetricsV1_0_0 { escaping_scheme: EscapingScheme::AllowUtf8 },
+    )
+    .unwrap();
+
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE "http \"req\"\n\\{=}," counter
+            # HELP "http \"req\"\n\\{=}," UTF-8 special chars
+            {"http \"req\"\n\\{=},_total","a \"b\"\n\\{=},"="v"} 1
+            # EOF
+        "#}
+    );
+
+    output.clear();
+    let err = encode(&mut output, &registry, TextProfile::PrometheusV0_0_4).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Invalid);
+
+    let mut simple = Registry::builder()
+        .with_name_rule(NameRule::Utf8)
+        .with_const_labels([("c.d=e", "v")])
+        .build()
+        .unwrap();
+    simple.register("a.b c", "help", Unknown::new(1_i64)).unwrap();
+
+    output.clear();
+    encode(
+        &mut output,
+        &simple,
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Underscores },
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE a_b_c untyped
+            # HELP a_b_c help
+            a_b_c{c_d_e="v"} 1
+        "#}
+    );
+
+    output.clear();
+    encode(
+        &mut output,
+        &simple,
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Dots },
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE a_dot_b_c untyped
+            # HELP a_dot_b_c help
+            a_dot_b_c{c_dot_d_e="v"} 1
+        "#}
+    );
+
+    output.clear();
+    encode(
+        &mut output,
+        &simple,
+        TextProfile::PrometheusV1_0_0 { escaping_scheme: EscapingScheme::Values },
+    )
+    .unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE U__a_2E_b_20_c untyped
+            # HELP U__a_2E_b_20_c help
+            U__a_2E_b_20_c{U__c_2E_d_3D_e="v"} 1
+        "#}
+    );
+}
+
+#[test]
 fn v1_allow_utf8_quotes_no_label_and_suffixed_metrics() {
     #[derive(Copy, Clone, Debug, PartialEq)]
     enum AppState {

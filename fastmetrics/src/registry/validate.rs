@@ -3,16 +3,16 @@ use std::fmt;
 /// Validation strategy for metric and label names at registry registration time.
 ///
 /// - [`NameRule::Legacy`] enforces the legacy OpenMetrics ABNF name rules.
-/// - [`NameRule::Utf8`] accepts UTF-8 names and rejects control/whitespace and text-delimiter
-///   characters, while deferring escaping/scheme-specific compatibility checks to exposition-time
-///   encoding.
+/// - [`NameRule::Utf8`] accepts any non-empty UTF-8 name (matching Prometheus 3.0 / OpenMetrics 1.0
+///   UTF-8 naming rules), deferring profile- and escaping-scheme-specific compatibility checks to
+///   exposition-time encoding.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum NameRule {
     /// Enforce legacy OpenMetrics name rules on registration.
     #[default]
     Legacy,
-    /// Accept UTF-8 names on registration.
+    /// Accept any non-empty UTF-8 name on registration.
     Utf8,
 }
 
@@ -161,27 +161,6 @@ fn validate_metric_name(name: &str, require_initial: bool) -> Result<(), MetricN
     Ok(())
 }
 
-fn validate_utf8_name(name: &str) -> Result<(), MetricNameViolation> {
-    if name.is_empty() {
-        return Err(MetricNameViolation::Empty);
-    }
-
-    let mut chars = name.chars();
-    let first = chars.next().expect("non-empty string has a first char");
-
-    if first.is_whitespace() || first.is_control() || is_text_delimiter_char(first) {
-        return Err(MetricNameViolation::InvalidFirstChar(first));
-    }
-
-    for ch in chars {
-        if ch.is_whitespace() || ch.is_control() || is_text_delimiter_char(ch) {
-            return Err(MetricNameViolation::InvalidSubsequentChar(ch));
-        }
-    }
-
-    Ok(())
-}
-
 pub fn validate_metric_name_with_rule(
     name: &str,
     require_initial: bool,
@@ -189,7 +168,13 @@ pub fn validate_metric_name_with_rule(
 ) -> Result<(), MetricNameViolation> {
     match rule {
         NameRule::Legacy => validate_metric_name(name, require_initial),
-        NameRule::Utf8 => validate_utf8_name(name),
+        NameRule::Utf8 => {
+            if name.is_empty() {
+                Err(MetricNameViolation::Empty)
+            } else {
+                Ok(())
+            }
+        },
     }
 }
 
@@ -213,36 +198,16 @@ fn validate_label_name(name: &str) -> Result<(), LabelNameViolation> {
     Ok(())
 }
 
-fn validate_utf8_label_name(name: &str) -> Result<(), LabelNameViolation> {
-    if name.is_empty() {
-        return Err(LabelNameViolation::Empty);
-    }
-
-    let mut chars = name.chars();
-    let first = chars.next().expect("non-empty string has a first char");
-
-    if first.is_whitespace() || first.is_control() || is_text_delimiter_char(first) {
-        return Err(LabelNameViolation::InvalidFirstChar(first));
-    }
-
-    for ch in chars {
-        if ch.is_whitespace() || ch.is_control() || is_text_delimiter_char(ch) {
-            return Err(LabelNameViolation::InvalidSubsequentChar(ch));
-        }
-    }
-
-    Ok(())
-}
-
-#[inline]
-fn is_text_delimiter_char(ch: char) -> bool {
-    matches!(ch, '{' | '}' | ',' | '=' | '"' | '\\')
-}
-
 pub fn validate_label_name_with_rule(name: &str, rule: NameRule) -> Result<(), LabelNameViolation> {
     match rule {
         NameRule::Legacy => validate_label_name(name),
-        NameRule::Utf8 => validate_utf8_label_name(name),
+        NameRule::Utf8 => {
+            if name.is_empty() {
+                Err(LabelNameViolation::Empty)
+            } else {
+                Ok(())
+            }
+        },
     }
 }
 
@@ -348,38 +313,13 @@ mod tests {
     fn test_validate_metric_name_with_rule() {
         assert!(validate_metric_name_with_rule("valid_metric", true, NameRule::Legacy).is_ok());
         assert!(validate_metric_name_with_rule("utf8_指标", true, NameRule::Utf8).is_ok());
-        assert!(matches!(
-            validate_metric_name_with_rule("", true, NameRule::Utf8),
-            Err(MetricNameViolation::Empty)
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("with space", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar(' '))
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("line\nbreak", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar('\n'))
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("metric{name", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar('{'))
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("metric=name", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar('='))
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("metric\"name", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar('"'))
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("metric,name", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar(','))
-        ));
-        assert!(matches!(
-            validate_metric_name_with_rule("metric\\name", true, NameRule::Utf8),
-            Err(MetricNameViolation::InvalidSubsequentChar('\\'))
-        ));
+        assert!(validate_metric_name_with_rule("with space", true, NameRule::Utf8).is_ok());
+        assert!(validate_metric_name_with_rule("line\nbreak", true, NameRule::Utf8).is_ok());
+        assert!(validate_metric_name_with_rule("metric{name}=,1", true, NameRule::Utf8).is_ok());
+        assert!(validate_metric_name_with_rule("metric\"\\name", true, NameRule::Utf8).is_ok());
+        let err = validate_metric_name_with_rule("", true, NameRule::Utf8).unwrap_err();
+        assert!(matches!(err, MetricNameViolation::Empty));
+        assert_eq!(err.to_string(), "metric name must not be empty");
     }
 
     #[test]
@@ -400,38 +340,13 @@ mod tests {
     fn test_validate_label_name_with_rule() {
         assert!(validate_label_name_with_rule("label_name", NameRule::Legacy).is_ok());
         assert!(validate_label_name_with_rule("标签", NameRule::Utf8).is_ok());
-        assert!(matches!(
-            validate_label_name_with_rule("", NameRule::Utf8),
-            Err(LabelNameViolation::Empty)
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("with space", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar(' '))
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("line\nbreak", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar('\n'))
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("label{name", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar('{'))
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("label=name", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar('='))
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("label\"name", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar('"'))
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("label,name", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar(','))
-        ));
-        assert!(matches!(
-            validate_label_name_with_rule("label\\name", NameRule::Utf8),
-            Err(LabelNameViolation::InvalidSubsequentChar('\\'))
-        ));
+        assert!(validate_label_name_with_rule("with space", NameRule::Utf8).is_ok());
+        assert!(validate_label_name_with_rule("line\nbreak", NameRule::Utf8).is_ok());
+        assert!(validate_label_name_with_rule("label{name}=,1", NameRule::Utf8).is_ok());
+        assert!(validate_label_name_with_rule("label\"\\name", NameRule::Utf8).is_ok());
+        let err = validate_label_name_with_rule("", NameRule::Utf8).unwrap_err();
+        assert!(matches!(err, LabelNameViolation::Empty));
+        assert_eq!(err.to_string(), "label name must not be empty");
     }
 
     #[test]
