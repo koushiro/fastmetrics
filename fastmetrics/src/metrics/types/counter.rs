@@ -356,7 +356,7 @@ impl<N> Clone for LazyCounter<N> {
 }
 
 impl<N: CounterValue + 'static> LazyCounter<N> {
-    /// Internal: constructs a `LazyCounter` from an implementation of [`CounterSource`].
+    /// Internal: constructs a `LazyCounter` from an implementation of [`LazySource`].
     ///
     /// This is used by crate-internal glue (e.g., `metrics::lazy_group`) to build a `LazyCounter`
     /// without exposing additional public types.
