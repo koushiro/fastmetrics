@@ -78,33 +78,6 @@ impl fmt::Display for LabelNameViolation {
     }
 }
 
-/// Violations of the OpenMetrics escaped-string rules for HELP text.
-#[derive(Clone, Debug)]
-pub enum HelpTextViolation {
-    /// HELP text contains an unescaped line feed (LF) character.
-    ContainsLineFeed,
-    /// HELP text ends with a standalone backslash, which is not a valid escape sequence.
-    DanglingEscape,
-    /// HELP text contains a double quote that is not escaped as `\"`.
-    UnescapedDoubleQuote,
-}
-
-impl fmt::Display for HelpTextViolation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ContainsLineFeed => {
-                f.write_str("help text must not contain line feed characters; escape them as \\n")
-            },
-            Self::DanglingEscape => f.write_str(
-                "help text ends with a backslash that is not followed by another character",
-            ),
-            Self::UnescapedDoubleQuote => {
-                f.write_str("double quotes inside help text must be escaped as \\\"")
-            },
-        }
-    }
-}
-
 /// Violations of the OpenMetrics rules for unit strings.
 #[derive(Clone, Debug)]
 pub enum UnitViolation {
@@ -219,29 +192,6 @@ pub(crate) fn is_legacy_label_name(name: &str) -> bool {
     validate_label_name(name).is_ok()
 }
 
-pub fn validate_help_text(help: &str) -> Result<(), HelpTextViolation> {
-    let mut escape = false;
-    for ch in help.chars() {
-        if escape {
-            escape = false;
-            continue;
-        }
-
-        match ch {
-            '\n' => return Err(HelpTextViolation::ContainsLineFeed),
-            '"' => return Err(HelpTextViolation::UnescapedDoubleQuote),
-            '\\' => escape = true,
-            _ => {},
-        }
-    }
-
-    if escape {
-        return Err(HelpTextViolation::DanglingEscape);
-    }
-
-    Ok(())
-}
-
 pub fn validate_unit(unit: &str) -> Result<(), UnitViolation> {
     if unit.is_empty() {
         return Err(UnitViolation::Empty);
@@ -347,24 +297,6 @@ mod tests {
         let err = validate_label_name_with_rule("", NameRule::Utf8).unwrap_err();
         assert!(matches!(err, LabelNameViolation::Empty));
         assert_eq!(err.to_string(), "label name must not be empty");
-    }
-
-    #[test]
-    fn test_validate_help_text() {
-        assert!(validate_help_text("valid help text").is_ok());
-        assert!(matches!(
-            validate_help_text("has\nnewline"),
-            Err(HelpTextViolation::ContainsLineFeed)
-        ));
-        assert!(matches!(
-            validate_help_text("dangling \\"),
-            Err(HelpTextViolation::DanglingEscape)
-        ));
-        assert!(matches!(
-            validate_help_text("needs \" escape"),
-            Err(HelpTextViolation::UnescapedDoubleQuote)
-        ));
-        assert!(validate_help_text("escaped \\\" quote and \\\\ slash").is_ok());
     }
 
     #[test]

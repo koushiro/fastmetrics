@@ -517,7 +517,7 @@ fn deprecated_types_derive_without_warnings_and_doc_comments_trim_whitespace() {
     #[deprecated(note = "test deprecation")]
     #[derive(Default, Register)]
     struct OldMetrics {
-        /// Line one   
+        /// Line "one" with \slash   
         ///   Line two  
         requests: Counter,
     }
@@ -539,7 +539,7 @@ fn deprecated_types_derive_without_warnings_and_doc_comments_trim_whitespace() {
             output,
             indoc::indoc! {r#"
                 # TYPE requests counter
-                # HELP requests Line one Line two
+                # HELP requests Line \"one\" with \\slash Line two
                 requests_total 1
                 # EOF
             "#}

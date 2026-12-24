@@ -24,7 +24,7 @@ fn escape_help_and_label_values() {
     let info = Info::new(vec![("quote", "a\"b"), ("slash", "a\\b"), ("newline", "a\nb")]);
 
     registry
-        .register("build", r#"Help with \"quote\", \\ slash and \n newline"#, info)
+        .register("build", "Help with \"quote\", \\ slash and \n newline\\", info)
         .unwrap();
 
     let mut output = String::new();
@@ -39,7 +39,7 @@ fn escape_help_and_label_values() {
         output,
         indoc::indoc! {r#"
             # TYPE build info
-            # HELP build Help with \"quote\", \\ slash and \n newline
+            # HELP build Help with \"quote\", \\ slash and \n newline\\
             build_info{quote="a\"b",slash="a\\b",newline="a\nb"} 1
             # EOF
         "#}
@@ -1299,7 +1299,7 @@ fn chunked_escaping_preserves_utf8_and_special_sequences() {
         .build()
         .unwrap();
     registry
-        .register("build", "Help café\\nwith \\\"quotes\\\" and \\\\slash", Gauge::<i64>::new(1))
+        .register("build", "Help café\nwith \"quotes\" and \\slash", Gauge::<i64>::new(1))
         .unwrap();
 
     let mut output = String::new();
@@ -1309,8 +1309,21 @@ fn chunked_escaping_preserves_utf8_and_special_sequences() {
         output,
         indoc::indoc! {r#"
             # TYPE build gauge
+            # HELP build Help café\nwith "quotes" and \\slash
+            build{plain="ascii-value",utf8="café\"αβγ\nback\\slash",edge="\\\n\""} 1
+        "#}
+    );
+
+    output.clear();
+    encode(&mut output, &registry, TextProfile::OpenMetricsV0_0_1).unwrap();
+
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE build gauge
             # HELP build Help café\nwith \"quotes\" and \\slash
             build{plain="ascii-value",utf8="café\"αβγ\nback\\slash",edge="\\\n\""} 1
+            # EOF
         "#}
     );
 }

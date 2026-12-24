@@ -323,17 +323,12 @@ impl Registry {
         unit: Option<impl Into<Unit>>,
         metric: M,
     ) -> Result<&mut Self> {
-        // 1. Validate metric metadata (name, help, and unit)
+        // 1. Validate metric metadata (name and unit)
         let name: Cow<'static, str> = name.into();
         validate_metric_name_with_rule(&name, self.namespace().is_none(), self.name_rule)
             .map_err(|err| Error::invalid(err.to_string()).with_context("metric", &name))?;
 
         let help = help.into();
-        validate_help_text(&help).map_err(|err| {
-            Error::invalid(err.to_string())
-                .with_context("metric", &name)
-                .with_context("help", &help)
-        })?;
 
         let unit = unit.map(Into::into);
         let metric_type = <M as TypedMetric>::TYPE;

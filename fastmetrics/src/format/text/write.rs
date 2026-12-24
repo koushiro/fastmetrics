@@ -70,22 +70,16 @@ pub(super) fn timestamp(
 }
 
 pub(super) fn escaped_help(writer: &mut impl fmt::Write, mut help: &str) -> Result<()> {
-    while let Some(idx) = help.find(['\\', '\n', '"']) {
+    while let Some(idx) = help.find(['\\', '\n']) {
         let (head, tail) = help.split_at(idx);
         writer.write_str(head)?;
-        let (escaped, advance) =
-            if tail.starts_with("\\\\") || tail.starts_with("\\\"") || tail.starts_with("\\n") {
-                (&tail[..2], 2)
-            } else {
-                match tail.chars().next() {
-                    Some('\\') => ("\\\\", 1),
-                    Some('\n') => ("\\n", 1),
-                    Some('"') => ("\\\"", 1),
-                    _ => unreachable!(),
-                }
-            };
+        let escaped = match tail.chars().next() {
+            Some('\\') => "\\\\",
+            Some('\n') => "\\n",
+            _ => unreachable!(),
+        };
         writer.write_str(escaped)?;
-        help = &tail[advance..];
+        help = &tail[1..];
     }
     writer.write_str(help)?;
     Ok(())

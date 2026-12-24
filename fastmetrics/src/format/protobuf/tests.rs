@@ -805,3 +805,26 @@ fn fixed_capacity_buffers_are_checked_before_writing() {
     assert_eq!(cursor.len(), required - 1);
     assert!(short.iter().all(|byte| *byte == 0xaa));
 }
+
+#[test]
+fn help_text_is_encoded_as_raw_utf8() {
+    let mut registry = Registry::default();
+    let raw_help = "Help with \"quotes\", \\backslash\\ and\nnewline";
+    registry.register("raw_help", raw_help, <Counter>::default()).unwrap();
+
+    let mut output = Vec::new();
+    encode(&mut output, &registry, ProtobufProfile::Prometheus).unwrap();
+
+    assert_families(
+        &output,
+        vec![family(
+            "raw_help",
+            raw_help,
+            proto::MetricType::Counter,
+            vec![proto::Metric {
+                counter: Some(proto::Counter { value: Some(0.0), ..Default::default() }),
+                ..Default::default()
+            }],
+        )],
+    );
+}
