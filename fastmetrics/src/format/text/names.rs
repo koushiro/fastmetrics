@@ -1,8 +1,13 @@
 use std::{borrow::Cow, fmt::Write as _};
 
-use super::{EscapingScheme, config::NamePolicy, write};
+use super::{
+    EscapingScheme,
+    config::{NamePolicy, ProfileConfig},
+    write,
+};
 use crate::{
     error::{Error, Result},
+    raw::MetricType,
     registry::{is_legacy_label_name, is_legacy_metric_name},
 };
 
@@ -74,19 +79,25 @@ fn quote_escaped_name(name: &str) -> String {
     quoted
 }
 
-/// Resolves the base name used for a Counter's `_created` series by stripping a trailing `_total`
-/// suffix from `canonical_name` when present and non-empty.
-pub(super) fn counter_created_base_name<'a>(
-    canonical_name: &'a str,
-    escaped_name: &'a str,
-    policy: NamePolicy,
-) -> Result<Cow<'a, str>> {
-    if let Some(canonical_base) = canonical_name.strip_suffix("_total")
-        && !canonical_base.is_empty()
+/// Resolves the canonical family name used for encoding headers and deriving sample suffixes.
+///
+/// Under OpenMetrics profiles (`append_counter_total_suffix == true`), a Counter registered with a
+/// trailing `_total` suffix (e.g. `http_requests_total`) is normalized to its base name
+/// (`http_requests`) so `# TYPE`/`# HELP`/`# UNIT` headers and `<base>_total`/`<base>_created`
+/// samples share the same OpenMetrics MetricFamily name.
+pub(super) fn family_base_name(
+    canonical_name: &str,
+    metric_type: MetricType,
+    config: ProfileConfig,
+) -> &str {
+    if metric_type == MetricType::Counter
+        && config.append_counter_total_suffix
+        && let Some(base) = canonical_name.strip_suffix("_total")
+        && !base.is_empty()
     {
-        return escape_metric_name(canonical_base, policy);
+        return base;
     }
-    Ok(Cow::Borrowed(escaped_name))
+    canonical_name
 }
 
 fn escape_name(name: &str, policy: NamePolicy, kind: NameKind) -> Result<Cow<'_, str>> {

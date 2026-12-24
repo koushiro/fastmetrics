@@ -3,9 +3,7 @@ use std::{borrow::Cow, fmt, time::Duration};
 use super::{
     collision,
     config::{NamePolicy, ProfileConfig},
-    names::{
-        counter_created_base_name, escape_label_name, escape_metric_name, needs_metric_name_quoting,
-    },
+    names::{escape_label_name, escape_metric_name, family_base_name, needs_metric_name_quoting},
     write,
 };
 use crate::{
@@ -96,7 +94,9 @@ where
         }
 
         let metadata = &entry.metadata;
-        let metric_name = escape_metric_name(canonical_metric_name, self.config.name_policy)?;
+        let canonical_family_name =
+            family_base_name(canonical_metric_name, metadata.metric_type(), self.config);
+        let metric_name = escape_metric_name(canonical_family_name, self.config.name_policy)?;
         let quote_metric_name =
             needs_metric_name_quoting(metric_name.as_ref(), self.config.name_policy);
         let ty = metric_type_name(metadata.metric_type(), self.config.prometheus_type_compat)?;
@@ -127,7 +127,6 @@ where
             metric_name: metric_name.as_ref(),
             canonical_metric_name,
             quote_metric_name,
-            metric_type: metadata.metric_type(),
             config: self.config,
             check_label_collisions,
             check_exemplar_collisions,
@@ -208,13 +207,12 @@ struct MetricEncoder<'a, W> {
     writer: &'a mut W,
     scratch: &'a mut Scratch,
 
-    // Escaped [namespace_]name[_unit] used for rendering samples.
+    // Escaped family base name used for rendering samples.
     metric_name: &'a str,
-    // Canonical [namespace_]name[_unit] before profile escaping.
+    // Canonical [namespace_]name[_unit] before profile normalization and escaping.
     canonical_metric_name: &'a str,
     // Whether the metric name must be quoted inside `{...}` under `allow-utf-8`.
     quote_metric_name: bool,
-    metric_type: MetricType,
 
     config: ProfileConfig,
     check_label_collisions: bool,
@@ -411,18 +409,8 @@ where
     }
 
     fn encode_created(&mut self, created: Duration, timestamp: Option<Duration>) -> Result<()> {
-        let base_name = if self.metric_type == MetricType::Counter {
-            counter_created_base_name(
-                self.canonical_metric_name,
-                self.metric_name,
-                self.config.name_policy,
-            )?
-        } else {
-            Cow::Borrowed(self.metric_name)
-        };
-
         let format = self.config.timestamp_format;
-        self.write_sample(base_name.as_ref(), "_created", timestamp, |writer| {
+        self.write_sample(self.metric_name, "_created", timestamp, |writer| {
             write::timestamp(writer, created, format)
         })
     }
@@ -457,13 +445,12 @@ where
         created: Option<Duration>,
         timestamp: Option<Duration>,
     ) -> Result<()> {
-        let suffix = if self.config.append_counter_total_suffix
-            && !self.canonical_metric_name.ends_with("_total")
-        {
-            "_total"
-        } else {
-            ""
-        };
+        let suffix =
+            if self.config.append_counter_total_suffix && self.canonical_metric_name != "_total" {
+                "_total"
+            } else {
+                ""
+            };
 
         self.write_sample_head(self.metric_name, suffix)?;
 

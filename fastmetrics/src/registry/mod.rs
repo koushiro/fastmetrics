@@ -628,6 +628,7 @@ fn collect_claimed_names(
             if let Some(base) = family_name.strip_suffix("_total")
                 && !base.is_empty()
             {
+                claimed.push(Cow::Owned(base.to_owned()));
                 claimed.push(Cow::Owned(format!("{base}_created")));
             } else {
                 if !family_name.ends_with("_total") {
@@ -938,12 +939,16 @@ mod tests {
             ErrorKind::Duplicated
         );
 
-        // Reverse order: Counter `jobs_total` claims `jobs_total` and `jobs_created`,
-        // so Counter `jobs` collides, while Gauge `jobs` is distinct.
+        // Reverse order: Counter `jobs_total` claims `jobs`, `jobs_total`, and `jobs_created`,
+        // matching OpenMetrics family header normalization (`# TYPE jobs counter`).
         let mut registry = Registry::default();
         registry.register("jobs_total", "Jobs", DummyCounter)?;
         assert_eq!(
             registry.register("jobs", "Dup counter", DummyCounter).err().unwrap().kind(),
+            ErrorKind::Duplicated
+        );
+        assert_eq!(
+            registry.register("jobs", "Conflicting gauge", DummyGauge).err().unwrap().kind(),
             ErrorKind::Duplicated
         );
         assert_eq!(
@@ -954,7 +959,6 @@ mod tests {
                 .kind(),
             ErrorKind::Duplicated
         );
-        registry.register("jobs", "Active jobs gauge", DummyGauge)?;
 
         // Histogram `lat` claims `_bucket`, `_count`, `_sum`, `_created`
         let mut registry = Registry::default();
