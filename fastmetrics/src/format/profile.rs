@@ -105,9 +105,7 @@ impl TextProfile {
             },
         }
     }
-}
 
-impl TextProfile {
     /// Returns the escaping scheme for this profile.
     pub const fn escaping_scheme(self) -> Option<EscapingScheme> {
         match self {

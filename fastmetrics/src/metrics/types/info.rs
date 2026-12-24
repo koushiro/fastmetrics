@@ -15,12 +15,13 @@ pub struct Info<LS> {
 
 impl<LS> Info<LS> {
     /// Creates an [`Info`] metric with the given label set.
-    pub fn new(label_set: LS) -> Self {
+    pub const fn new(label_set: LS) -> Self {
         Self { label_set }
     }
 
     /// Gets the label set of the [`Info`].
-    pub fn get(&self) -> &LS {
+    #[inline]
+    pub const fn get(&self) -> &LS {
         &self.label_set
     }
 }

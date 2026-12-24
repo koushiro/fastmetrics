@@ -44,7 +44,7 @@ pub use crate::{metrics::internal::histogram::HistogramSnapshot, raw::bucket::*}
 ///     assert_eq!(buckets[1].upper_bound(), 2.0);
 ///     assert_eq!(buckets[1].count(), 1);  // One value ≤2.0
 ///     assert_eq!(buckets[2].upper_bound(), 3.0);
-///     assert_eq!(buckets[2].count(), 1);  // One value ≤5.0
+///     assert_eq!(buckets[2].count(), 1);  // One value ≤3.0
 ///     assert_eq!(buckets[10].upper_bound(), f64::INFINITY);
 ///     assert_eq!(buckets[10].count(), 1);  // One value in +Inf bucket
 ///     // Get count and sum statistics
