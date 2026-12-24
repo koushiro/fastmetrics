@@ -13,6 +13,8 @@ impl UnknownValue for i32 {}
 impl UnknownValue for i64 {}
 impl UnknownValue for isize {}
 impl UnknownValue for u32 {}
+impl UnknownValue for u64 {}
+impl UnknownValue for usize {}
 impl UnknownValue for f32 {}
 impl UnknownValue for f64 {}
 
@@ -22,7 +24,7 @@ impl UnknownValue for f64 {}
 /// # NOTE
 ///
 /// A point in a metric with the [`Unknown`] type **MUST** have a single value.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Unknown<T> {
     value: T,
 }
@@ -34,7 +36,8 @@ impl<T: UnknownValue> Unknown<T> {
     }
 
     /// Get the unknown value of the [`Unknown`] metric.
-    pub fn get(&self) -> &T {
+    #[inline]
+    pub const fn get(&self) -> &T {
         &self.value
     }
 }
@@ -72,6 +75,29 @@ mod tests {
                     my_unknown 1
                     # EOF
                 "#};
+                assert_eq!(output, expected);
+            },
+        );
+
+        check_text_encoding(
+            |registry| {
+                registry
+                    .register("my_u64_unknown", "Unsigned u64 unknown", Unknown::new(u64::MAX))
+                    .unwrap();
+                registry
+                    .register("my_usize_unknown", "Unsigned usize unknown", Unknown::new(42_usize))
+                    .unwrap();
+            },
+            |output| {
+                let expected = indoc::formatdoc! {r#"
+                    # TYPE my_u64_unknown unknown
+                    # HELP my_u64_unknown Unsigned u64 unknown
+                    my_u64_unknown {}
+                    # TYPE my_usize_unknown unknown
+                    # HELP my_usize_unknown Unsigned usize unknown
+                    my_usize_unknown 42
+                    # EOF
+                "#, u64::MAX};
                 assert_eq!(output, expected);
             },
         );
