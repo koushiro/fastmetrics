@@ -1,9 +1,3 @@
-//! A metric family is a collection of metrics with the same name but different label values.
-//!
-//! Each metric within a family has the same metadata, but has a unique set of label values.
-//!
-//! See [`Family`] for more details.
-
 use std::{
     borrow::Borrow,
     collections::{HashMap, hash_map::Entry},
@@ -14,13 +8,12 @@ use std::{
 
 use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+use super::MetricFactory;
 use crate::{
     encoder::{EncodeLabelSet, EncodeMetric, MetricEncoder},
     error::Result,
     registry::{LabelSetSchema, MetricLabelSet, MetricType, TypedMetric},
 };
-
-type MetricFactory<LS, M> = dyn Fn(&LS) -> M + Send + Sync + 'static;
 
 cfg_if::cfg_if! {
     if #[cfg(feature = "foldhash")] {

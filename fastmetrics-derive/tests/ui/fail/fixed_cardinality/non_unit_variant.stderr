@@ -1,0 +1,5 @@
+error: #[derive(FixedCardinality)] can only be used for enums with unit variants
+ --> tests/ui/fail/fixed_cardinality/non_unit_variant.rs:6:5
+  |
+6 |     Tuple(bool),
+  |     ^^^^^^^^^^^

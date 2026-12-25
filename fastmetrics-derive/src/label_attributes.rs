@@ -36,7 +36,7 @@ pub struct LabelAttribute {
 
 impl LabelAttribute {
     /// Parses and validates all `#[label(...)]` attributes on `field` in a single pass.
-    fn parse(field: &Field) -> Result<Self> {
+    pub(crate) fn parse(field: &Field) -> Result<Self> {
         let mut skip_span: Option<Span> = None;
         let mut flatten_span: Option<Span> = None;
         let mut rename: Option<StringValue> = None;

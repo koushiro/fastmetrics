@@ -120,9 +120,8 @@ mod prometheus_client_setup {
 
 mod fastmetrics_setup {
     use fastmetrics::metrics::{
-        counter::Counter,
-        family::Family,
-        histogram::{Histogram, exponential_buckets},
+        Counter, Family, FixedFamily, Histogram, family::FixedCardinality,
+        histogram::exponential_buckets,
     };
 
     pub struct Families<L> {
@@ -136,15 +135,30 @@ mod fastmetrics_setup {
             Family::<L, Histogram>::new(|| Histogram::new(exponential_buckets(0.005f64, 2f64, 10)));
         Families { counter, histogram }
     }
+
+    pub struct FixedFamilies<L> {
+        pub counter: FixedFamily<L, Counter>,
+        pub histogram: FixedFamily<L, Histogram>,
+    }
+
+    pub fn setup_fixed_families<L: FixedCardinality>() -> FixedFamilies<L> {
+        let counter = FixedFamily::<L, Counter>::default();
+        let histogram = FixedFamily::<L, Histogram>::new(|| {
+            Histogram::new(exponential_buckets(0.005f64, 2f64, 10))
+        });
+        FixedFamilies { counter, histogram }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(fastmetrics::derive::FixedCardinality)]
 enum Method {
     Get,
     Put,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(fastmetrics::derive::FixedCardinality)]
 struct Labels {
     method: Method,
 }
@@ -287,6 +301,22 @@ fn bench_family_with_empty_labels(c: &mut Criterion) {
             BatchSize::SmallInput,
         );
     });
+    group.bench_function("fastmetrics_fixed", |b| {
+        let families = fastmetrics_setup::setup_fixed_families::<()>();
+
+        b.iter_batched(
+            || {
+                let mut rng = rand::rng();
+                rng.random_range(0f64..100f64)
+            },
+            |input| {
+                let value = black_box(input);
+                families.counter.get_or_new(black_box(&())).inc();
+                families.histogram.get_or_new(black_box(&())).observe(value);
+            },
+            BatchSize::SmallInput,
+        );
+    });
     group.bench_function("fastmetrics_dynamic", |b| {
         let families = fastmetrics_setup::setup_families::<()>();
 
@@ -416,6 +446,19 @@ fn bench_family_with_custom_labels(c: &mut Criterion) {
                         hist_put.observe(value);
                     },
                 }
+            },
+            BatchSize::SmallInput,
+        );
+    });
+    group.bench_function("fastmetrics_fixed", |b| {
+        let families = fastmetrics_setup::setup_fixed_families::<Labels>();
+
+        b.iter_batched(
+            setup_input,
+            |input| {
+                let value = black_box(input.value);
+                families.counter.get_or_new(black_box(&input.labels)).inc();
+                families.histogram.get_or_new(black_box(&input.labels)).observe(value);
             },
             BatchSize::SmallInput,
         );

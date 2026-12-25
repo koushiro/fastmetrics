@@ -137,9 +137,11 @@ family with empty labels/prometheus
 family with empty labels/prometheus_client
                         time:   [27.854 ns 27.977 ns 28.118 ns]
 family with empty labels/fastmetrics_cached
-                        time:   [5.7390 ns 5.7642 ns 5.7943 ns]
+                        time:   [5.7386 ns 5.7634 ns 5.7913 ns]
+family with empty labels/fastmetrics_fixed
+                        time:   [7.8856 ns 7.9179 ns 7.9549 ns]
 family with empty labels/fastmetrics_dynamic
-                        time:   [15.806 ns 16.034 ns 16.393 ns]
+                        time:   [15.802 ns 15.855 ns 15.915 ns]
 
 family with custom labels/metrics_cached
                         time:   [11.338 ns 11.709 ns 12.255 ns]
@@ -152,9 +154,11 @@ family with custom labels/prometheus
 family with custom labels/prometheus_client
                         time:   [37.695 ns 37.827 ns 37.968 ns]
 family with custom labels/fastmetrics_cached
-                        time:   [5.7642 ns 5.8230 ns 5.8951 ns]
+                        time:   [5.7497 ns 5.7884 ns 5.8401 ns]
+family with custom labels/fastmetrics_fixed
+                        time:   [8.5955 ns 8.6595 ns 8.7525 ns]
 family with custom labels/fastmetrics_dynamic
-                        time:   [17.891 ns 18.155 ns 18.537 ns]
+                        time:   [17.519 ns 17.620 ns 17.736 ns]
 
 family with [(&'static str, &'static str)] labels/prometheus_client
                         time:   [68.517 ns 68.895 ns 69.333 ns]

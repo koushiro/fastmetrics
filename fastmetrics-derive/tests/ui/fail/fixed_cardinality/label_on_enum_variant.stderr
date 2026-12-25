@@ -1,0 +1,5 @@
+error: `#[label(...)]` is not supported on enum variants
+ --> tests/ui/fail/fixed_cardinality/label_on_enum_variant.rs:5:5
+  |
+5 |     #[label(skip)]
+  |     ^^^^^^^^^^^^^^
