@@ -13,7 +13,10 @@
 //!
 //! The module also provides composition primitives:
 //!
-//! - [`Family`] ([`family`]): Collections of metrics sharing a name with distinct label sets
+//! - [`Family`] ([`family`]): Dynamic hash-map-backed collections of metrics with distinct label
+//!   sets
+//! - [`FixedFamily`] ([`family`]): Lock-free, hash-free metric families for
+//!   [`FixedCardinality`](family::FixedCardinality) label sets
 //! - [`LazyGroup`] ([`lazy_group`]): Scrape-scoped shared sampling for lazy counters and gauges
 //!
 //! Core metric types are re-exported directly at `fastmetrics::metrics`, while each submodule
@@ -26,7 +29,7 @@ pub mod lazy_group;
 mod types;
 
 pub use self::{
-    family::Family,
+    family::{Family, FixedFamily},
     lazy_group::LazyGroup,
     types::{
         counter::{ConstCounter, Counter, LazyCounter},

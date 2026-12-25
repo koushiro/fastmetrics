@@ -1,0 +1,5 @@
+error: #[derive(FixedCardinality)] cannot be derived for unions
+ --> tests/ui/fail/fixed_cardinality/union.rs:4:7
+  |
+4 | union BadUnion {
+  |       ^^^^^^^^

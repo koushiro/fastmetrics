@@ -1,0 +1,5 @@
+error: #[derive(FixedCardinality)] requires at least one variant in the enum
+ --> tests/ui/fail/fixed_cardinality/empty_enum.rs:4:6
+  |
+4 | enum Empty {}
+  |      ^^^^^

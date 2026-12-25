@@ -8,6 +8,7 @@
 
 mod encode_label_set;
 mod encode_label_value;
+mod fixed_cardinality;
 mod label_attributes;
 mod label_set;
 mod label_set_schema;
@@ -187,6 +188,41 @@ pub fn derive_label_set(input: TokenStream) -> TokenStream {
 pub fn derive_encode_label_value(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     encode_label_value::expand_derive(&input)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+/// Derive the `FixedCardinality` trait for unit-only enums and structs.
+///
+/// This macro generates a dense, bijective mapping between values of the type and indices in
+/// `0..Self::CARDINALITY`, enabling lock-free, hash-free storage in `FixedFamily`.
+///
+/// On structs, fields annotated with `#[label(skip)]` are excluded from the cardinality
+/// calculation and reconstructed via [`Default::default`] in `from_index`, matching `LabelSet`
+/// semantics.
+///
+/// # Example
+///
+/// ```rust
+/// # use fastmetrics_derive::{EncodeLabelValue, FixedCardinality, LabelSet};
+/// #[derive(Clone, Copy, EncodeLabelValue, FixedCardinality)]
+/// enum Method {
+///     Get,
+///     Post,
+/// }
+///
+/// #[derive(Clone, Copy, LabelSet, FixedCardinality)]
+/// struct HttpLabels {
+///     method: Method,
+///     error: Option<bool>,
+///     #[label(skip)]
+///     _ignored: u64,
+/// }
+/// ```
+#[proc_macro_derive(FixedCardinality, attributes(label))]
+pub fn derive_fixed_cardinality(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    fixed_cardinality::expand_derive(&input)
         .unwrap_or_else(Error::into_compile_error)
         .into()
 }

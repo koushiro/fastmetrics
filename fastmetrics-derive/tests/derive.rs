@@ -545,3 +545,142 @@ fn deprecated_types_derive_without_warnings_and_doc_comments_trim_whitespace() {
         );
     }
 }
+
+#[test]
+fn derive_fixed_cardinality_and_fixed_family_end_to_end() {
+    use std::marker::PhantomData;
+
+    use fastmetrics::metrics::{FixedFamily, family::FixedCardinality as FixedCardinalityTrait};
+    use fastmetrics_derive::FixedCardinality;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, EncodeLabelValue, FixedCardinality)]
+    enum Method {
+        Get,
+        Post,
+        #[cfg(not(test))]
+        DisabledVariant,
+        Put,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, EncodeLabelValue, FixedCardinality)]
+    enum StatusClass {
+        Ok,
+        Err,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, FixedCardinality)]
+    struct UnitStruct;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, FixedCardinality)]
+    struct EmptyNamed {}
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, FixedCardinality)]
+    struct EmptyTuple();
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, FixedCardinality)]
+    struct TuplePair<T>(T, bool);
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, LabelSet, FixedCardinality)]
+    struct ExtraLabels {
+        cached: bool,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, LabelSet, FixedCardinality)]
+    struct HttpLabels<S, U> {
+        #[label(rename = "http_method")]
+        method: Method,
+        status: S,
+        error: Option<bool>,
+        #[label(flatten)]
+        extra: ExtraLabels,
+        #[cfg(not(test))]
+        disabled: bool,
+        #[label(skip)]
+        ignored_id: u64,
+        #[label(skip)]
+        ignored_flag: bool,
+        #[label(skip)]
+        _marker: PhantomData<U>,
+    }
+
+    fn assert_bijection<T: FixedCardinalityTrait + PartialEq + std::fmt::Debug>() {
+        for idx in 0..T::CARDINALITY {
+            let value = T::from_index(idx).expect("index within cardinality must reconstruct");
+            assert_eq!(value.to_index(), idx);
+        }
+        assert!(T::from_index(T::CARDINALITY).is_none());
+    }
+
+    // Method has 3 active variants (DisabledVariant is cfg'd out under #[cfg(test)])
+    assert_eq!(Method::CARDINALITY, 3);
+    assert_bijection::<Method>();
+    assert_eq!(UnitStruct::CARDINALITY, 1);
+    assert_bijection::<UnitStruct>();
+    assert_eq!(EmptyNamed::CARDINALITY, 1);
+    assert_bijection::<EmptyNamed>();
+    assert_eq!(EmptyTuple::CARDINALITY, 1);
+    assert_bijection::<EmptyTuple>();
+    assert_eq!(TuplePair::<Method>::CARDINALITY, 6);
+    assert_bijection::<TuplePair<Method>>();
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct NonDefault;
+    type ConcreteLabels = HttpLabels<StatusClass, NonDefault>;
+    // Skipped fields (ignored_id, ignored_flag, _marker) must not multiply cardinality.
+    assert_eq!(ConcreteLabels::CARDINALITY, 3 * 2 * 3 * 2);
+    assert_bijection::<ConcreteLabels>();
+
+    // Distinct skipped field values map to the exact same slot.
+    let a = ConcreteLabels {
+        method: Method::Get,
+        status: StatusClass::Ok,
+        error: None,
+        extra: ExtraLabels { cached: false },
+        ignored_id: 1,
+        ignored_flag: false,
+        _marker: PhantomData,
+    };
+    let b = ConcreteLabels {
+        method: Method::Get,
+        status: StatusClass::Ok,
+        error: None,
+        extra: ExtraLabels { cached: false },
+        ignored_id: 99,
+        ignored_flag: true,
+        _marker: PhantomData,
+    };
+    assert_eq!(a.to_index(), b.to_index());
+
+    let mut registry = Registry::default();
+    let family = FixedFamily::<ConcreteLabels, Counter>::default();
+    registry
+        .register("http_requests", "Total HTTP requests", family.clone())
+        .unwrap();
+
+    family
+        .get_or_new(&HttpLabels {
+            method: Method::Put,
+            status: StatusClass::Err,
+            error: Some(true),
+            extra: ExtraLabels { cached: true },
+            ignored_id: 42,
+            ignored_flag: true,
+            _marker: PhantomData,
+        })
+        .inc_by(7);
+    family.get_or_new(&a).inc();
+    family.get_or_new(&b).inc();
+
+    let mut output = String::new();
+    text::encode(&mut output, &registry, TextProfile::default()).unwrap();
+    assert_eq!(
+        output,
+        indoc::indoc! {r#"
+            # TYPE http_requests counter
+            # HELP http_requests Total HTTP requests
+            http_requests_total{http_method="Get",status="Ok",cached="false"} 2
+            http_requests_total{http_method="Put",status="Err",error="true",cached="true"} 7
+            # EOF
+        "#}
+    );
+}
