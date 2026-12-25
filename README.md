@@ -27,10 +27,11 @@ A pure-Rust client library implementing the [Prometheus] and [OpenMetrics] speci
     - V1 escaping schemes: `allow-utf-8`, `underscores`, `dots`, `values`
   - Protobuf (with the optional `protobuf` feature)
     - [Prometheus protobuf schema]
-- Built-in metric types with extensible traits for custom metrics and formats
-- Hierarchical metric organization with namespaces and subsystems
-- Support for variable and constant labels
-- Derive macros to simplify code (e.g., registering metrics, label handling, etc.)
+- Built-in metric types (`Counter`, `Gauge`, `Histogram`, `GaugeHistogram`, `StateSet`, `Info`, `Unknown`) with extensible traits for custom metrics and formats
+- Multi-label metric families: dynamic `Family` and lock-free, hash-free `FixedFamily` for bounded label domains
+- Scrape-scoped `LazyGroup` for sharing expensive sampling across lazy metrics
+- Hierarchical metric organization with namespaces, subsystems, and constant labels
+- Derive macros to simplify label definitions, fixed-cardinality indexing, and metric registration
 
 [Prometheus protobuf schema]: https://github.com/prometheus/client_model/blob/master/io/prometheus/client/metrics.proto
 

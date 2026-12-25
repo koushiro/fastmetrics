@@ -27,7 +27,7 @@ impl RegistryProvider for GlobalRegistry {
     fn set(&self, registry: Registry) -> Result<()> {
         self.registry
             .set(RwLock::new(registry))
-            .map_err(|_| Error::duplicated("Global registry has already been initialized"))
+            .map_err(|_| Error::duplicated("global registry has already been initialized"))
     }
 
     fn get(&self) -> &RwLock<Registry> {
@@ -592,7 +592,7 @@ mod tests {
         fn set(&self, registry: Registry) -> Result<()> {
             self.registry
                 .set(RwLock::new(registry))
-                .map_err(|_| Error::duplicated("Global registry has already been initialized"))
+                .map_err(|_| Error::duplicated("global registry has already been initialized"))
         }
 
         fn get(&self) -> &RwLock<Registry> {
