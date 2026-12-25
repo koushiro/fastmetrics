@@ -17,7 +17,7 @@ pub fn encode(
     registry: &Registry,
     profile: ProtobufProfile,
 ) -> Result<()> {
-    crate::metrics::lazy_group::with_scope(|| match profile {
-        ProtobufProfile::Prometheus => encoder::encode(buffer, registry),
+    registry.scrape(|view| match profile {
+        ProtobufProfile::Prometheus => encoder::encode(buffer, view),
     })
 }

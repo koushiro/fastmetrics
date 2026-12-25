@@ -12,15 +12,15 @@ use crate::{
         Exemplar, GaugeValue, QUANTILE_LABEL, Quantile, UnknownValue,
     },
     error::{Error, Result},
-    registry::{MetricType, NameRule, RegisteredMetric, Registry, Unit},
+    registry::{MetricEntry, MetricType, NameRule, ScrapeView, Unit},
 };
 
 pub(super) fn encode(
     writer: &mut impl fmt::Write,
-    registry: &Registry,
+    view: ScrapeView<'_>,
     config: ProfileConfig,
 ) -> Result<()> {
-    Encoder::new(writer, config).encode_registry(registry)
+    Encoder::new(writer, config).encode_view(view)
 }
 
 #[derive(Default)]
@@ -49,24 +49,19 @@ where
         Self { writer, scratch: Scratch::default(), config }
     }
 
-    fn encode_registry(&mut self, registry: &Registry) -> Result<()> {
+    fn encode_view(&mut self, view: ScrapeView<'_>) -> Result<()> {
         let check_lossy_utf8 =
-            registry.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy();
+            view.name_rule() == NameRule::Utf8 && self.config.name_policy.is_lossy();
         if check_lossy_utf8 {
-            collision::check_family_names(registry, self.config)?;
+            collision::check_family_names(view, self.config)?;
         }
 
         // Exemplar labels are user-provided and self-contained after `#`, so lossy escaping
         // validates collisions inside each exemplar regardless of registry name rule.
         let check_exemplar_collisions = self.config.name_policy.is_lossy();
 
-        for (family_name, entry) in &registry.metrics {
-            self.encode_family(
-                family_name.as_ref(),
-                entry,
-                check_lossy_utf8,
-                check_exemplar_collisions,
-            )?;
+        for (family_name, entry) in view {
+            self.encode_family(family_name, entry, check_lossy_utf8, check_exemplar_collisions)?;
         }
 
         if self.config.emit_eof {
@@ -79,28 +74,29 @@ where
     fn encode_family(
         &mut self,
         canonical_metric_name: &str,
-        entry: &RegisteredMetric,
+        entry: &MetricEntry,
         check_label_collisions: bool,
         check_exemplar_collisions: bool,
     ) -> Result<()> {
-        let metric = entry.metric.as_ref();
+        let metric = entry.metric();
         if metric.is_empty() {
             return Ok(());
         }
 
         let canonical_family_name =
-            family_base_name(canonical_metric_name, entry.metric_type, self.config);
+            family_base_name(canonical_metric_name, entry.metric_type(), self.config);
         let metric_name = escape_metric_name(canonical_family_name, self.config.name_policy)?;
         let quote_metric_name =
             needs_metric_name_quoting(metric_name.as_ref(), self.config.name_policy);
-        let ty = metric_type_name(entry.metric_type, self.config.prometheus_type_compat)?;
+        let ty = metric_type_name(entry.metric_type(), self.config.prometheus_type_compat)?;
 
         // Pre-encode const_labels once for the whole family into `scratch.labels`.
         self.scratch.labels.clear();
         if check_label_collisions {
             self.scratch.label_collisions.clear();
         }
-        if !entry.const_labels.is_empty() {
+        let const_labels = entry.const_labels();
+        if !const_labels.is_empty() {
             let collisions = check_label_collisions.then_some(&mut self.scratch.label_collisions);
             let mut encoder = LabelSetEncoder::new(
                 &mut self.scratch.labels,
@@ -108,12 +104,12 @@ where
                 self.config.name_policy,
                 collisions,
             );
-            entry.const_labels.as_ref().encode(&mut encoder)?;
+            const_labels.encode(&mut encoder)?;
         }
 
         self.encode_type(metric_name.as_ref(), quote_metric_name, ty)?;
-        self.encode_help(metric_name.as_ref(), quote_metric_name, entry.help.as_ref())?;
-        self.encode_unit(metric_name.as_ref(), quote_metric_name, entry.unit.as_ref())?;
+        self.encode_help(metric_name.as_ref(), quote_metric_name, entry.help())?;
+        self.encode_unit(metric_name.as_ref(), quote_metric_name, entry.unit())?;
 
         metric.encode(&mut MetricEncoder {
             writer: self.writer,

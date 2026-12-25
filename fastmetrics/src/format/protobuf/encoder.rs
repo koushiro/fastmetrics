@@ -7,7 +7,7 @@ use crate::{
         Exemplar as MetricExemplar, GaugeValue, Quantile, UnknownValue,
     },
     error::{Error, Result},
-    registry::{MetricType, RegisteredMetric, Registry},
+    registry::{MetricEntry, MetricType, ScrapeView},
 };
 
 /// Protobuf field numbers matching Prometheus's `io.prometheus.client` schema.
@@ -91,9 +91,9 @@ const fn metric_type_id(metric_type: MetricType) -> i32 {
     }
 }
 
-pub(super) fn encode(buffer: &mut impl bytes::BufMut, registry: &Registry) -> Result<()> {
-    let mut encoder = Encoder::with_capacity(registry.metrics.len());
-    encoder.encode_registry(registry)?;
+pub(super) fn encode(buffer: &mut impl bytes::BufMut, view: ScrapeView<'_>) -> Result<()> {
+    let mut encoder = Encoder::with_capacity(view.len());
+    encoder.encode_view(view)?;
     let required = encoder.output.len();
     let remaining = buffer.remaining_mut();
     if required > remaining {
@@ -123,20 +123,20 @@ impl Encoder {
         }
     }
 
-    fn encode_registry(&mut self, registry: &Registry) -> Result<()> {
-        for (family_name, entry) in &registry.metrics {
-            self.encode_family(family_name.as_ref(), entry)?;
+    fn encode_view(&mut self, view: ScrapeView<'_>) -> Result<()> {
+        for (family_name, entry) in view {
+            self.encode_family(family_name, entry)?;
         }
         Ok(())
     }
 
-    fn encode_family(&mut self, family_name: &str, entry: &RegisteredMetric) -> Result<()> {
-        let metric = entry.metric.as_ref();
+    fn encode_family(&mut self, family_name: &str, entry: &MetricEntry) -> Result<()> {
+        let metric = entry.metric();
         if metric.is_empty() {
             return Ok(());
         }
 
-        let name = if entry.metric_type == MetricType::Info {
+        let name = if entry.metric_type() == MetricType::Info {
             self.name.clear();
             self.name.push_str(family_name);
             self.name.push_str("_info");
@@ -147,9 +147,9 @@ impl Encoder {
 
         self.family.clear();
         wire::string(&mut self.family, tag::family::NAME, name);
-        wire::string(&mut self.family, tag::family::HELP, entry.help.as_ref());
-        wire::enumeration(&mut self.family, tag::family::TYPE, metric_type_id(entry.metric_type));
-        if let Some(unit) = entry.unit.as_ref() {
+        wire::string(&mut self.family, tag::family::HELP, entry.help());
+        wire::enumeration(&mut self.family, tag::family::TYPE, metric_type_id(entry.metric_type()));
+        if let Some(unit) = entry.unit() {
             wire::string(&mut self.family, tag::family::UNIT, unit.as_str());
         }
 
@@ -159,7 +159,7 @@ impl Encoder {
             tag::metric::LABEL,
             &mut self.scratch.label_value,
         );
-        entry.const_labels.as_ref().encode(&mut label_encoder)?;
+        entry.const_labels().encode(&mut label_encoder)?;
         metric.encode(&mut MetricEncoder {
             family: &mut self.family,
             scratch: &mut self.scratch,
