@@ -3,12 +3,11 @@ use std::time::Duration;
 use super::wire;
 use crate::{
     encoder::{
-        self, CounterValue, EncodeLabelSet, EncodeLabelValue, EncodeMetric,
-        Exemplar as MetricExemplar, GaugeValue, UnknownValue,
+        self, Bucket, CounterValue, EncodeLabelSet, EncodeLabelValue, EncodeMetric,
+        Exemplar as MetricExemplar, GaugeValue, Quantile, UnknownValue,
     },
     error::{Error, Result},
-    raw::{MetricType, bucket::Bucket, quantile::Quantile},
-    registry::{RegisteredMetric, Registry},
+    registry::{MetricType, RegisteredMetric, Registry},
 };
 
 /// Protobuf field numbers matching Prometheus's `io.prometheus.client` schema.
@@ -137,8 +136,7 @@ impl Encoder {
             return Ok(());
         }
 
-        let metadata = &entry.metadata;
-        let name = if metadata.metric_type() == MetricType::Info {
+        let name = if entry.metric_type == MetricType::Info {
             self.name.clear();
             self.name.push_str(family_name);
             self.name.push_str("_info");
@@ -149,13 +147,9 @@ impl Encoder {
 
         self.family.clear();
         wire::string(&mut self.family, tag::family::NAME, name);
-        wire::string(&mut self.family, tag::family::HELP, metadata.help());
-        wire::enumeration(
-            &mut self.family,
-            tag::family::TYPE,
-            metric_type_id(metadata.metric_type()),
-        );
-        if let Some(unit) = metadata.unit() {
+        wire::string(&mut self.family, tag::family::HELP, entry.help.as_ref());
+        wire::enumeration(&mut self.family, tag::family::TYPE, metric_type_id(entry.metric_type));
+        if let Some(unit) = entry.unit.as_ref() {
             wire::string(&mut self.family, tag::family::UNIT, unit.as_str());
         }
 

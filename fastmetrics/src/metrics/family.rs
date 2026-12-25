@@ -17,7 +17,7 @@ use parking_lot::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use crate::{
     encoder::{EncodeLabelSet, EncodeMetric, MetricEncoder},
     error::Result,
-    raw::{LabelSetSchema, MetricLabelSet, MetricType, TypedMetric},
+    registry::{LabelSetSchema, MetricLabelSet, MetricType, TypedMetric},
 };
 
 type MetricFactory<LS, M> = dyn Fn(&LS) -> M + Send + Sync + 'static;
@@ -51,8 +51,7 @@ cfg_if::cfg_if! {
 /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
 /// #     error::Result,
 /// #     metrics::{counter::Counter, family::Family},
-/// #     raw::LabelSetSchema,
-/// #     registry::Registry,
+/// #     registry::{LabelSetSchema, Registry},
 /// # };
 /// #
 /// # fn main() -> Result<()> {
@@ -156,7 +155,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// #         family::Family,
     /// #         histogram::{Histogram, exponential_buckets},
     /// #     },
-    /// #     raw::LabelSetSchema,
+    /// #     registry::LabelSetSchema,
     /// # };
     /// #
     /// // Create a family with a custom factory function
@@ -204,7 +203,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
     /// #     metrics::{counter::LazyCounter, family::Family},
-    /// #     raw::LabelSetSchema,
+    /// #     registry::LabelSetSchema,
     /// # };
     /// #
     /// #[derive(Clone, Eq, PartialEq, Hash)]
@@ -278,7 +277,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// # use fastmetrics::{
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
-    /// #     raw::LabelSetSchema,
+    /// #     registry::LabelSetSchema,
     /// #     metrics::{counter::Counter, family::Family},
     /// #     registry::Registry,
     /// # };
@@ -361,7 +360,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// # use fastmetrics::{
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
-    /// #     raw::LabelSetSchema,
+    /// #     registry::LabelSetSchema,
     /// #     metrics::{counter::Counter, family::Family},
     /// #     registry::Registry,
     /// # };

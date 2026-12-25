@@ -1,8 +1,7 @@
 use fastmetrics::{
     format::text::{self, TextProfile},
-    metrics::{counter::Counter, family::Family, histogram::Histogram, state_set::StateSetValue},
-    raw::LabelSetSchema,
-    registry::{Register, Registry},
+    metrics::{Counter, Family, Histogram, state_set::StateSetValue},
+    registry::{LabelSetSchema, Register, Registry},
 };
 use fastmetrics_derive::{
     EncodeLabelSet, EncodeLabelValue, LabelSet, LabelSetSchema, Register, StateSetValue,

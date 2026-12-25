@@ -16,5 +16,4 @@ pub mod encoder;
 pub mod error;
 pub mod format;
 pub mod metrics;
-pub mod raw;
 pub mod registry;

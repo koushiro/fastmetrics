@@ -8,13 +8,19 @@ use std::{
     time::Duration,
 };
 
+pub use crate::{
+    encoder::{BUCKET_LABEL, Bucket},
+    metrics::internal::histogram::{
+        DEFAULT_BUCKETS, HistogramSnapshot, exponential_buckets, exponential_buckets_range,
+        linear_buckets,
+    },
+};
 use crate::{
     encoder::{EncodeMetric, MetricEncoder},
     error::Result,
     metrics::internal::histogram::{BoundsFilter, HistogramCore},
-    raw::{MetricLabelSet, MetricType, TypedMetric},
+    registry::{MetricLabelSet, MetricType, TypedMetric},
 };
-pub use crate::{metrics::internal::histogram::HistogramSnapshot, raw::bucket::*};
 
 /// Open Metrics [`Histogram`] metric, which samples observations and counts them in configurable
 /// buckets.

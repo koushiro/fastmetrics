@@ -13,80 +13,42 @@
 
 use std::{
     fmt::{self, Debug},
-    ops::{AddAssign, SubAssign},
-    sync::{Arc, atomic::*},
+    sync::Arc,
 };
 
 use crate::{
-    encoder::{self, EncodeMetric, MetricEncoder},
+    encoder::{EncodeMetric, MetricEncoder},
     error::Result,
-    metrics::internal::lazy::{LazySource, PlainLazySource},
-    raw::{Atomic, AtomicF32, AtomicF64, MetricLabelSet, MetricType, Number, TypedMetric},
+    metrics::internal::{
+        atomic::Atomic,
+        lazy::{LazySource, PlainLazySource},
+        sealed,
+    },
+    registry::{MetricLabelSet, MetricType, TypedMetric},
 };
 
-/// A marker trait for **gauge** metric value.
-pub trait GaugeValue<Rhs = Self>:
-    Number + AddAssign<Rhs> + SubAssign<Rhs> + Into<encoder::GaugeValue>
-{
-    /// The atomic type corresponding to this gauge value.
-    type Atomic: Atomic<Value = Self>;
-}
+/// A sealed marker trait for numeric types supported by [`Gauge`], [`ConstGauge`], and
+/// [`LazyGauge`].
+pub trait GaugeValue: sealed::GaugeValue {}
 
-macro_rules! impl_gauge_value_for {
-    ($($num:ident => $atomic:ident);* $(;)?) => ($(
-        impl GaugeValue for $num {
-            type Atomic = $atomic;
-        }
-    )*);
-}
+impl GaugeValue for i32 {}
+impl GaugeValue for i64 {}
+impl GaugeValue for isize {}
+impl GaugeValue for u32 {}
+impl GaugeValue for u64 {}
+impl GaugeValue for usize {}
+impl GaugeValue for f32 {}
+impl GaugeValue for f64 {}
 
-impl_gauge_value_for! {
-    i32 => AtomicI32;
-    i64 => AtomicI64;
-    isize => AtomicIsize;
+/// A sealed marker trait for integer gauge values that support `saturating_*` operations.
+pub trait SaturatingGaugeValue: GaugeValue + sealed::SaturatingGaugeValue {}
 
-    u32 => AtomicU32;
-    u64 => AtomicU64;
-    usize => AtomicUsize;
-
-    f32 => AtomicF32;
-    f64 => AtomicF64;
-}
-
-/// Gauge values that support saturating arithmetic helpers.
-///
-/// This is intentionally limited to integer types where saturating add/sub are well-defined.
-pub trait SaturatingGaugeValue: GaugeValue {
-    /// Saturating addition.
-    ///
-    /// Implementations must clamp at the numeric maximum instead of wrapping on overflow.
-    fn saturating_add(self, rhs: Self) -> Self;
-
-    /// Saturating subtraction.
-    ///
-    /// Implementations must clamp at the numeric minimum instead of wrapping on underflow.
-    fn saturating_sub(self, rhs: Self) -> Self;
-}
-
-macro_rules! impl_saturating_gauge_value_for_integer {
-    ($($ty:ty),* $(,)?) => {
-        $(
-            impl SaturatingGaugeValue for $ty {
-                #[inline]
-                fn saturating_add(self, rhs: Self) -> Self {
-                    <$ty>::saturating_add(self, rhs)
-                }
-
-                #[inline]
-                fn saturating_sub(self, rhs: Self) -> Self {
-                    <$ty>::saturating_sub(self, rhs)
-                }
-            }
-        )*
-    };
-}
-
-impl_saturating_gauge_value_for_integer! { i32, i64, isize, u32, u64, usize }
+impl SaturatingGaugeValue for i32 {}
+impl SaturatingGaugeValue for i64 {}
+impl SaturatingGaugeValue for isize {}
+impl SaturatingGaugeValue for u32 {}
+impl SaturatingGaugeValue for u64 {}
+impl SaturatingGaugeValue for usize {}
 
 /// Open Metrics [`Gauge`] metric, which is used to record current measurements,
 /// such as bytes of memory currently used or the number of items in a queue.
@@ -368,6 +330,8 @@ impl<N: GaugeValue + 'static> EncodeMetric for LazyGauge<N> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
     use super::*;
     use crate::{metrics::check_text_encoding, registry::Unit};
 

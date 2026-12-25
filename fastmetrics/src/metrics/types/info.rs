@@ -3,7 +3,7 @@
 use crate::{
     encoder::{EncodeLabelSet, EncodeMetric, MetricEncoder},
     error::Result,
-    raw::{MetricLabelSet, MetricType, TypedMetric},
+    registry::{MetricLabelSet, MetricType, TypedMetric},
 };
 
 /// Open Metrics [`Info`] metric, which is used to expose textual information which SHOULD NOT

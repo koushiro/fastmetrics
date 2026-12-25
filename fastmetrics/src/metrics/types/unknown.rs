@@ -1,13 +1,14 @@
 //! [Open Metrics Unknown](https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md#unknown) metric type.
 
 use crate::{
-    encoder::{self, EncodeMetric, MetricEncoder},
+    encoder::{EncodeMetric, MetricEncoder},
     error::Result,
-    raw::{MetricLabelSet, MetricType, Number, TypedMetric},
+    metrics::internal::sealed,
+    registry::{MetricLabelSet, MetricType, TypedMetric},
 };
 
-/// A marker trait for **unknown** metric value.
-pub trait UnknownValue: Number + Into<encoder::UnknownValue> {}
+/// A sealed marker trait for numeric types supported by [`Unknown`].
+pub trait UnknownValue: sealed::UnknownValue {}
 
 impl UnknownValue for i32 {}
 impl UnknownValue for i64 {}

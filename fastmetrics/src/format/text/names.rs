@@ -7,8 +7,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    raw::MetricType,
-    registry::{is_legacy_label_name, is_legacy_metric_name},
+    registry::{MetricType, is_legacy_label_name, is_legacy_metric_name},
 };
 
 #[derive(Clone, Copy)]

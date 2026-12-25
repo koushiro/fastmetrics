@@ -1,16 +1,27 @@
-//! Encoder module provides traits and types for encoding metrics and their labels.
+//! Encoding traits and value primitives shared by custom metrics and exposition formats.
+//!
+//! This module defines the boundary between metric implementations and wire format encoders:
+//!
+//! - **Metric & label encoding (for custom metrics and label sets)**:
+//!   - [`EncodeMetric`]: encodes a metric into a [`MetricEncoder`]
+//!   - [`EncodeLabelSet`]: encodes a collection of labels into a [`LabelSetEncoder`]
+//!   - [`EncodeLabelValue`]: encodes a single label value into a [`LabelValueEncoder`]
+//! - **Format backend traits (for custom exposition formats)**:
+//!   - [`MetricEncoder`], [`LabelSetEncoder`], [`LabelValueEncoder`]
+//! - **Encoded value primitives**:
+//!   - [`CounterValue`], [`GaugeValue`], [`UnknownValue`], [`Exemplar`], [`Bucket`]
+//!     ([`BUCKET_LABEL`]), [`Quantile`] ([`QUANTILE_LABEL`])
 
+mod bucket;
 mod exemplar;
 mod label_set;
+mod quantile;
 mod value;
 
 use std::time::Duration;
 
-pub use self::{exemplar::*, label_set::*, value::*};
-use crate::{
-    error::Result,
-    raw::{bucket::Bucket, quantile::Quantile},
-};
+pub use self::{bucket::*, exemplar::*, label_set::*, quantile::*, value::*};
+use crate::error::Result;
 
 /// Trait for encoding different types of metrics.
 ///

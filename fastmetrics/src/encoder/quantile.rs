@@ -1,6 +1,4 @@
-//! Provides quantile-related functionality for summary metrics.
-
-/// The label that defines the quantile in a summary.
+/// The label that defines the quantile in a summary (`"quantile"`).
 pub const QUANTILE_LABEL: &str = "quantile";
 
 /// Represents a single quantile measurement with its value.

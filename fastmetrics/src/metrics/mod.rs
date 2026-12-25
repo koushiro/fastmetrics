@@ -1,34 +1,44 @@
 //! Core metric types and traits.
 //!
-//! This module provides the fundamental metric types specified by OpenMetrics:
+//! This module provides the fundamental metric types specified by Prometheus/OpenMetrics:
 //!
-//! - [Counter]: Monotonically increasing values (e.g., request count)
-//! - [Gauge]: Values that can go up and down (e.g., temperature)
-//! - [StateSet]: A set of states that can be active/inactive
-//! - [Info]: Static key-value information about the target
-//! - [Histogram]: Statistical distribution of values
-//! - [GaugeHistogram]: Like histogram but values can decrease
-//! - [Summary] (Not Implemented): Similar to histogram, with quantiles
+//! - [`Counter`] ([`counter`]): Monotonically increasing values (e.g., request count)
+//! - [`Gauge`] ([`gauge`]): Values that can go up and down (e.g., temperature)
+//! - [`StateSet`] ([`state_set`]): A set of states that can be active/inactive
+//! - [`Info`] ([`info`]): Static key-value information about the target
+//! - [`Histogram`] ([`histogram`]): Statistical distribution of values
+//! - [`GaugeHistogram`] ([`gauge_histogram`]): Like histogram, allowing negative observations
+//! - [`Unknown`] ([`unknown`]): Untyped metric for third-party values whose type is unknown
+//! - [`summary`] (Not Implemented): Placeholder documenting why summaries are omitted
 //!
-//! The module also provides:
+//! The module also provides composition primitives:
 //!
-//! - [Family]: Collections of metrics with the same name but different labels
+//! - [`Family`] ([`family`]): Collections of metrics sharing a name with distinct label sets
+//! - [`LazyGroup`] ([`lazy_group`]): Scrape-scoped shared sampling for lazy counters and gauges
 //!
-//! [Counter]: self::counter
-//! [Gauge]: self::gauge
-//! [StateSet]: self::state_set
-//! [Info]: self::info
-//! [Histogram]: self::histogram
-//! [GaugeHistogram]: self::gauge_histogram
-//! [Summary]: self::summary
-//! [Family]: self::family::Family
+//! Core metric types are re-exported directly at `fastmetrics::metrics`, while each submodule
+//! exposes type-specific traits and helpers (such as [`histogram::exponential_buckets`] and
+//! [`state_set::StateSetValue`]).
 
 pub mod family;
 mod internal;
 pub mod lazy_group;
 mod types;
 
-pub use self::types::*;
+pub use self::{
+    family::Family,
+    lazy_group::LazyGroup,
+    types::{
+        counter::{ConstCounter, Counter, LazyCounter},
+        gauge::{ConstGauge, Gauge, LazyGauge},
+        gauge_histogram::GaugeHistogram,
+        histogram::Histogram,
+        info::Info,
+        state_set::{ConstStateSet, StateSet},
+        unknown::Unknown,
+        *,
+    },
+};
 
 #[cfg(test)]
 fn check_text_encoding<S, H>(setup: S, handle: H)

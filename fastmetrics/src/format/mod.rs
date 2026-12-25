@@ -5,12 +5,12 @@
 //! ## Availability
 //!
 //! - [`text`] is always available.
-//! - [`protobuf`] is available with feature `protobuf`.
+//! - `protobuf` is available with feature `protobuf`.
 //!
 //! ## Text format
 //!
 //! The [`text`] module exposes:
-//! - `encode(buffer, registry, profile)`
+//! - [`text::encode(writer, registry, profile)`](text::encode)
 //!
 //! Text profiles:
 //! - `PrometheusV0_0_4`: [Prometheus text format]
@@ -20,10 +20,8 @@
 //!
 //! ## Protobuf format
 //!
-//! Protobuf support is provided by [`protobuf`] with feature `protobuf`.
-//!
-//! The [`protobuf`] module exposes:
-//! - `encode(buffer, registry, profile)`
+//! Protobuf support is provided by the `protobuf` module with feature `protobuf`, exposing:
+//! - `protobuf::encode(buffer, registry, profile)`
 //!
 //! The backend supports `ProtobufProfile::Prometheus`, which encodes a length-delimited
 //! `io.prometheus.client.MetricFamily` stream:

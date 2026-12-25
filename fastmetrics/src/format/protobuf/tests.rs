@@ -11,11 +11,10 @@ use prost::Message as _;
 use self::proto::Timestamp;
 use super::{ProtobufProfile, encode};
 use crate::{
-    encoder::{self, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar},
+    encoder::{self, Bucket, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar, Quantile},
     error::{Error, Result},
     metrics::{counter::Counter, family::Family, info::Info, lazy_group::LazyGroup},
-    raw::{MetricLabelSet, MetricType, TypedMetric, bucket::Bucket, quantile::Quantile},
-    registry::{Registry, Unit},
+    registry::{MetricLabelSet, MetricType, Registry, TypedMetric, Unit},
 };
 
 /// Test-only prost message definitions matching Prometheus's `io.prometheus.client` schema.

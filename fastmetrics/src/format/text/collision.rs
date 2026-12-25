@@ -6,8 +6,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    raw::MetricType,
-    registry::Registry,
+    registry::{MetricType, Registry},
 };
 
 #[derive(Clone, Copy)]
@@ -93,7 +92,7 @@ pub(super) fn check_family_names(registry: &Registry, config: ProfileConfig) -> 
         }
 
         let canonical_name = metric_name.as_ref();
-        let metric_type = entry.metadata.metric_type();
+        let metric_type = entry.metric_type;
         let family_base = family_base_name(canonical_name, metric_type, config);
         let escaped_name = escape_metric_name(family_base, config.name_policy)?.into_owned();
 

@@ -1,6 +1,6 @@
 use std::{fmt, sync::atomic::*};
 
-use crate::raw::number::Number;
+use super::number::Number;
 
 /// Atomic operations for integer or floating-point metric values.
 ///
@@ -36,6 +36,7 @@ pub trait Atomic: Default + Send + Sync {
     fn sub(&self, v: Self::Value);
 
     /// Atomically updates the current value unconditionally.
+    #[cfg_attr(not(test), allow(dead_code))]
     fn update<F>(&self, f: F)
     where
         F: FnMut(Self::Value) -> Self::Value;
