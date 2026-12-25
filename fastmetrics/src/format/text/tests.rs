@@ -1246,7 +1246,7 @@ fn family_preserves_child_metric_timestamps() {
                 ("without_ts", TimestampedGauge { value: 20, timestamp: None }),
             ];
             for (kind, gauge) in &children {
-                encoder.encode(&KindLabel(kind), gauge)?;
+                encoder.encode_with_labels(gauge, &KindLabel(kind))?;
             }
             Ok(())
         }
@@ -1341,8 +1341,8 @@ fn label_collision_tracker_rolls_back_between_sibling_samples() {
 
     impl EncodeMetric for SiblingDynamicLabels {
         fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-            encoder.encode(&[("a-b", "1")], &Gauge::<i64>::new(1))?;
-            encoder.encode(&[("a/b", "2")], &Gauge::<i64>::new(2))
+            encoder.encode_with_labels(&Gauge::<i64>::new(1), &[("a-b", "1")])?;
+            encoder.encode_with_labels(&Gauge::<i64>::new(2), &[("a/b", "2")])
         }
     }
 

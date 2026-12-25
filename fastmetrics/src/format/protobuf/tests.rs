@@ -355,8 +355,8 @@ impl<const KIND: u8> MetricLabelSet for Fixture<KIND> {
 
 impl<const KIND: u8> EncodeMetric for Fixture<KIND> {
     fn encode(&self, encoder: &mut dyn encoder::MetricEncoder) -> Result<()> {
-        encoder.encode(&[("branch", "left")], &Point::<KIND>(0))?;
-        encoder.encode(&[("branch", "right")], &Point::<KIND>(1))
+        encoder.encode_with_labels(&Point::<KIND>(0), &[("branch", "left")])?;
+        encoder.encode_with_labels(&Point::<KIND>(1), &[("branch", "right")])
     }
 }
 
@@ -488,7 +488,7 @@ fn encoding_preserves_samples_across_buffer_growth() {
     impl EncodeMetric for Samples {
         fn encode(&self, encoder: &mut dyn encoder::MetricEncoder) -> Result<()> {
             for index in 0..256 {
-                encoder.encode(&[("series", index)], &Point::<1>(index))?;
+                encoder.encode_with_labels(&Point::<1>(index), &[("series", index)])?;
             }
             Ok(())
         }

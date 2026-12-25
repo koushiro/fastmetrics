@@ -95,7 +95,11 @@ pub trait MetricEncoder {
     ) -> Result<()>;
 
     /// Encodes a metric with the specified label set.
-    fn encode(&mut self, label_set: &dyn EncodeLabelSet, metric: &dyn EncodeMetric) -> Result<()>;
+    fn encode_with_labels(
+        &mut self,
+        metric: &dyn EncodeMetric,
+        label_set: &dyn EncodeLabelSet,
+    ) -> Result<()>;
 }
 
 /// Trait for types that can be encoded as metrics.
