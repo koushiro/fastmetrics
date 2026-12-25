@@ -50,7 +50,7 @@ impl SaturatingCounterValue for usize {}
 /// ```rust
 /// # use std::time::SystemTime;
 /// #
-/// # use fastmetrics::metrics::counter::Counter;
+/// # use fastmetrics::metrics::Counter;
 /// #
 /// // Create a default counter
 /// let counter = <Counter>::default();
@@ -139,7 +139,7 @@ impl<N: CounterValue> Counter<N> {
     /// # Example
     ///
     /// ```rust
-    /// # use fastmetrics::metrics::counter::Counter;
+    /// # use fastmetrics::metrics::Counter;
     /// let counter = <Counter>::default();
     /// counter.absolute(42);
     /// assert_eq!(counter.total(), 42);
@@ -214,7 +214,7 @@ impl<N: CounterValue> EncodeMetric for Counter<N> {
 /// ```rust
 /// # use std::time::SystemTime;
 /// #
-/// # use fastmetrics::metrics::counter::ConstCounter;
+/// # use fastmetrics::metrics::ConstCounter;
 /// #
 /// // Create a constant counter with initial value
 /// let counter = ConstCounter::new(42_u64);
@@ -305,7 +305,7 @@ impl<N: CounterValue> EncodeMetric for ConstCounter<N> {
 /// ```rust
 /// # use std::sync::atomic::{AtomicU64, Ordering};
 /// #
-/// # use fastmetrics::metrics::counter::LazyCounter;
+/// # use fastmetrics::metrics::LazyCounter;
 /// #
 /// let lazy = LazyCounter::new({
 ///     let total = AtomicU64::new(42);
@@ -316,7 +316,7 @@ impl<N: CounterValue> EncodeMetric for ConstCounter<N> {
 ///
 /// # Grouped sampling
 ///
-/// When constructed via [`crate::metrics::lazy_group::LazyGroup`], multiple lazy counters can share
+/// When constructed via [`crate::metrics::LazyGroup`], multiple lazy counters can share
 /// a single expensive sample per scrape.
 pub struct LazyCounter<N> {
     source: Arc<dyn LazySource<N>>,

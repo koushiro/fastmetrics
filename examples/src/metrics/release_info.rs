@@ -1,7 +1,7 @@
 use fastmetrics::{
     derive::*,
     error::Error,
-    metrics::{counter::ConstCounter, family::Family},
+    metrics::{ConstCounter, Family},
     registry::{Register, Registry},
 };
 
@@ -27,7 +27,7 @@ impl Register for ReleaseInfoMetrics {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, EncodeLabelSet, LabelSetSchema)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, LabelSet)]
 struct ReleaseInfoLabels {
     version: &'static str,
     commit: &'static str,

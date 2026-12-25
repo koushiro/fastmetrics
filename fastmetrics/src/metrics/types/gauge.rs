@@ -56,7 +56,7 @@ impl SaturatingGaugeValue for usize {}
 /// # Example
 ///
 /// ```rust
-/// # use fastmetrics::metrics::gauge::Gauge;
+/// # use fastmetrics::metrics::Gauge;
 /// #
 /// // Create a default gauge
 /// let gauge = <Gauge>::default();
@@ -218,7 +218,7 @@ impl<N: GaugeValue> EncodeMetric for Gauge<N> {
 /// # Example
 ///
 /// ```rust
-/// # use fastmetrics::metrics::gauge::ConstGauge;
+/// # use fastmetrics::metrics::ConstGauge;
 /// #
 /// // Create a constant gauge with initial value
 /// let gauge = ConstGauge::new(42);
@@ -266,7 +266,7 @@ impl<N: GaugeValue> EncodeMetric for ConstGauge<N> {
 /// ```rust
 /// # use std::sync::atomic::{AtomicI64, Ordering};
 /// #
-/// # use fastmetrics::metrics::gauge::LazyGauge;
+/// # use fastmetrics::metrics::LazyGauge;
 /// #
 /// let lazy = LazyGauge::new({
 ///     let value = AtomicI64::new(42);
@@ -277,7 +277,7 @@ impl<N: GaugeValue> EncodeMetric for ConstGauge<N> {
 ///
 /// # Grouped sampling
 ///
-/// When constructed via [`crate::metrics::lazy_group::LazyGroup`], multiple lazy gauges can share a
+/// When constructed via [`crate::metrics::LazyGroup`], multiple lazy gauges can share a
 /// single expensive sample per scrape.
 pub struct LazyGauge<N> {
     source: Arc<dyn LazySource<N>>,

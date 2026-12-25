@@ -152,7 +152,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     registry::with_global_registry_mut,
-/// #     metrics::counter::Counter
+/// #     metrics::Counter
 /// # };
 /// #
 /// let res = with_global_registry_mut(|registry| {
@@ -194,7 +194,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::counter::Counter,
+/// #     metrics::Counter,
 /// #     registry::register,
 /// # };
 /// #
@@ -214,7 +214,7 @@ where
 /// # use std::sync::LazyLock;
 /// #
 /// # use fastmetrics::{
-/// #     metrics::counter::Counter,
+/// #     metrics::Counter,
 /// #     registry::register,
 /// # };
 /// #
@@ -233,7 +233,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::{ErrorKind, Result},
-/// #     metrics::counter::Counter,
+/// #     metrics::Counter,
 /// #     registry::register,
 /// # };
 /// #
@@ -289,7 +289,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::histogram::Histogram,
+/// #     metrics::Histogram,
 /// #     registry::{register_with_unit, Unit},
 /// # };
 /// #
@@ -311,7 +311,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::gauge::Gauge,
+/// #     metrics::Gauge,
 /// #     registry::register_with_unit,
 /// # };
 /// #
@@ -334,7 +334,7 @@ where
 /// # use std::sync::LazyLock;
 /// #
 /// # use fastmetrics::{
-/// #     metrics::gauge::Gauge,
+/// #     metrics::Gauge,
 /// #     registry::{register_with_unit, Unit},
 /// # };
 /// #
@@ -358,7 +358,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::{ErrorKind, Result},
-/// #     metrics::gauge::Gauge,
+/// #     metrics::Gauge,
 /// #     registry::register_with_unit,
 /// # };
 /// #
@@ -419,7 +419,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::counter::Counter,
+/// #     metrics::Counter,
 /// #     registry::{register_metric, Unit},
 /// # };
 /// #
@@ -442,7 +442,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::histogram::Histogram,
+/// #     metrics::Histogram,
 /// #     registry::{register_metric, Unit},
 /// # };
 /// #
@@ -464,7 +464,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::gauge::Gauge,
+/// #     metrics::Gauge,
 /// #     registry::{register_metric, Unit},
 /// # };
 /// #
@@ -494,7 +494,7 @@ where
 /// # use std::sync::LazyLock;
 /// #
 /// # use fastmetrics::{
-/// #     metrics::gauge::Gauge,
+/// #     metrics::Gauge,
 /// #     registry::{register_metric, Unit},
 /// # };
 /// #
@@ -518,7 +518,7 @@ where
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::{ErrorKind, Result},
-/// #     metrics::{counter::Counter, gauge::Gauge},
+/// #     metrics::{Counter, Gauge},
 /// #     registry::{register_metric, Unit},
 /// # };
 /// #

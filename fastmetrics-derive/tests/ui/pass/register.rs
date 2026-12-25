@@ -1,6 +1,6 @@
 use fastmetrics::{
     format::text::{self, TextProfile},
-    metrics::{counter::Counter, family::Family, gauge::Gauge, histogram::Histogram},
+    metrics::{Counter, Family, Gauge, Histogram},
     registry::{Register, Registry},
 };
 use fastmetrics_derive::Register;

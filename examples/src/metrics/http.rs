@@ -2,12 +2,7 @@ use std::time::Instant;
 
 use fastmetrics::{
     derive::*,
-    metrics::{
-        counter::Counter,
-        family::Family,
-        gauge::Gauge,
-        histogram::{Histogram, exponential_buckets},
-    },
+    metrics::{Counter, Family, Gauge, Histogram, histogram::exponential_buckets},
 };
 
 /// Labels attached to HTTP request metrics.

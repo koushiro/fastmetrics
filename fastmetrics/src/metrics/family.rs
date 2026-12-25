@@ -50,7 +50,7 @@ cfg_if::cfg_if! {
 /// # use fastmetrics::{
 /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
 /// #     error::Result,
-/// #     metrics::{counter::Counter, family::Family},
+/// #     metrics::{Counter, Family},
 /// #     registry::{LabelSetSchema, Registry},
 /// # };
 /// #
@@ -150,11 +150,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// # use fastmetrics::{
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
-    /// #     metrics::{
-    /// #         gauge::Gauge,
-    /// #         family::Family,
-    /// #         histogram::{Histogram, exponential_buckets},
-    /// #     },
+    /// #     metrics::{Family, Gauge, Histogram, histogram::exponential_buckets},
     /// #     registry::LabelSetSchema,
     /// # };
     /// #
@@ -202,7 +198,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// # use fastmetrics::{
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
-    /// #     metrics::{counter::LazyCounter, family::Family},
+    /// #     metrics::{Family, LazyCounter},
     /// #     registry::LabelSetSchema,
     /// # };
     /// #
@@ -278,7 +274,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
     /// #     registry::LabelSetSchema,
-    /// #     metrics::{counter::Counter, family::Family},
+    /// #     metrics::{Counter, Family},
     /// #     registry::Registry,
     /// # };
     /// #
@@ -361,7 +357,7 @@ impl<LS, M, S> Family<LS, M, S> {
     /// #     encoder::{EncodeLabelSet, LabelSetEncoder},
     /// #     error::Result,
     /// #     registry::LabelSetSchema,
-    /// #     metrics::{counter::Counter, family::Family},
+    /// #     metrics::{Counter, Family},
     /// #     registry::Registry,
     /// # };
     /// #

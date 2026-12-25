@@ -15,7 +15,7 @@ use crate::{error::Result, registry::Registry};
 
 /// Encodes metrics from a [`Registry`] into text format with an explicit profile.
 ///
-/// Grouped lazy metrics created via [`crate::metrics::lazy_group::LazyGroup`] automatically share
+/// Grouped lazy metrics created via [`crate::metrics::LazyGroup`] automatically share
 /// a single cached sample for the duration of the encoding pass.
 ///
 /// # Arguments
@@ -34,7 +34,7 @@ use crate::{error::Result, registry::Registry};
 /// # use fastmetrics::{
 /// #     error::Result,
 /// #     format::text::{self, TextProfile},
-/// #     metrics::counter::Counter,
+/// #     metrics::Counter,
 /// #     registry::Registry,
 /// # };
 /// #
