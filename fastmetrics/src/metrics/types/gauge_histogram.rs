@@ -107,7 +107,7 @@ impl GaugeHistogram {
     /// # Example
     ///
     /// ```
-    /// # use fastmetrics::metrics::gauge_histogram::GaugeHistogram;
+    /// # use fastmetrics::metrics::GaugeHistogram;
     /// #
     /// let histogram = GaugeHistogram::default();
     /// histogram.observe(42.0);

@@ -16,7 +16,7 @@
 //! # Note
 //!
 //! This module intentionally only provides the *grouping* primitive. The concrete metric types are
-//! unified into `metrics::gauge::LazyGauge` and `metrics::counter::LazyCounter`.
+//! unified into [`LazyGauge`] and [`LazyCounter`].
 //!
 //! In other words, `LazyGroup::gauge(...)` returns a `LazyGauge`, and `LazyGroup::counter(...)`
 //! returns a `LazyCounter`.
@@ -54,7 +54,7 @@ pub(crate) fn with_scope<R>(f: impl FnOnce() -> R) -> R {
 /// # Example
 ///
 /// ```rust
-/// use fastmetrics::metrics::lazy_group::LazyGroup;
+/// use fastmetrics::metrics::LazyGroup;
 ///
 /// #[derive(Clone, Copy)]
 /// struct Sample {

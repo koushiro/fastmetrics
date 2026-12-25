@@ -10,7 +10,7 @@ use crate::{
 /// ```rust
 /// # use fastmetrics::{
 /// #     error::Result,
-/// #     metrics::counter::Counter,
+/// #     metrics::Counter,
 /// #     registry::{Register, Registry},
 /// # };
 /// #

@@ -2,11 +2,7 @@ use anyhow::Result;
 use fastmetrics::{
     derive::*,
     format::text::{self, TextProfile},
-    metrics::{
-        counter::Counter,
-        family::Family,
-        histogram::{Histogram, exponential_buckets},
-    },
+    metrics::{Counter, Family, Histogram, histogram::exponential_buckets},
     registry::*,
 };
 use rand::{

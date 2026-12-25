@@ -58,7 +58,7 @@ impl<T> Metric for T where T: TypedMetric + MetricLabelSet + EncodeMetric + 'sta
 /// ```rust
 /// # use fastmetrics::{
 /// #    error::Result,
-/// #    metrics::{counter::Counter, gauge::Gauge},
+/// #     metrics::{Counter, Gauge},
 /// #    registry::Registry,
 /// # };
 /// #
@@ -243,7 +243,7 @@ impl Registry {
     /// ```rust
     /// # use fastmetrics::{
     /// #    error::Result,
-    /// #    metrics::counter::Counter,
+    /// #     metrics::Counter,
     /// #    registry::Registry,
     /// # };
     /// #
@@ -317,7 +317,7 @@ impl Registry {
     /// ```rust
     /// # use fastmetrics::{
     /// #     error::Result,
-    /// #     metrics::{counter::Counter, histogram::Histogram},
+    /// #     metrics::{Counter, Histogram},
     /// #     registry::{Registry, Unit},
     /// # };
     /// #

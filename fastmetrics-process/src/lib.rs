@@ -8,11 +8,7 @@ use std::{process, sync::LazyLock};
 
 use fastmetrics::{
     error::Result,
-    metrics::{
-        counter::LazyCounter,
-        gauge::{ConstGauge, LazyGauge},
-        lazy_group::LazyGroup,
-    },
+    metrics::{ConstGauge, LazyCounter, LazyGauge, LazyGroup},
     registry::{Register, Registry, Unit},
 };
 use parking_lot::Mutex;

@@ -227,7 +227,7 @@ pub fn derive_state_set_value(input: TokenStream) -> TokenStream {
 /// # use std::marker::PhantomData;
 /// # use fastmetrics::{
 /// #     format::text::{self, TextProfile},
-/// #     metrics::{counter::Counter, gauge::Gauge, histogram::Histogram, family::Family},
+/// #     metrics::{Counter, Family, Gauge, Histogram},
 /// #     registry::{Register, Registry},
 /// # };
 /// static OVERRIDE_HELP: &str = "Custom help text that overrides doc comments";

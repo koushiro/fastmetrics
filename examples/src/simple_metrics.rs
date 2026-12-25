@@ -1,11 +1,7 @@
 use fastmetrics::{
     error::Result,
     format::text::{self, TextProfile},
-    metrics::{
-        counter::Counter,
-        gauge::Gauge,
-        histogram::{Histogram, exponential_buckets},
-    },
+    metrics::{Counter, Gauge, Histogram, histogram::exponential_buckets},
     registry::{Register, Registry},
 };
 use rand::RngExt;

@@ -17,7 +17,7 @@ Prometheus-style process metrics built on top of `fastmetrics`.
 This crate provides a small set of commonly used process metrics aligned with Prometheus naming
 conventions (for example: `process_cpu_seconds_total`, `process_resident_memory_bytes`).
 
-Metrics are implemented as **lazy (scrape-time) metrics** and grouped via [`fastmetrics::metrics::lazy_group::LazyGroup`]
+Metrics are implemented as **lazy (scrape-time) metrics** and grouped via [`fastmetrics::metrics::LazyGroup`]
 so a single OS sampling operation is shared across all metrics per scrape.
 
 ## Usage
@@ -57,7 +57,7 @@ This crate registers **base names** so you can choose your prefixing strategy
 Registered base names:
 
 - `pid` — Process ID. (type: gauge)
-- `cpu` — Total user and system CPU time spent in seconds. (type: counter, unit: seconds)
+- `cpu_seconds_total` — Total user and system CPU time spent in seconds. (type: counter)
 - `cpu_usage_percent` — CPU usage of the process in percent. (type: gauge)
 - `resident_memory` — Resident memory size in bytes. (type: gauge, unit: bytes)
 - `virtual_memory` — Virtual memory size in bytes. (type: gauge, unit: bytes)

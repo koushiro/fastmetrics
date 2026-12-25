@@ -10,7 +10,7 @@ use crate::{error::Result, registry::Registry};
 
 /// Encodes metrics from a [`Registry`] into protobuf format with an explicit profile.
 ///
-/// Grouped lazy metrics created via [`crate::metrics::lazy_group::LazyGroup`] automatically share
+/// Grouped lazy metrics created via [`crate::metrics::LazyGroup`] automatically share
 /// a single cached sample for the duration of the encoding pass.
 pub fn encode(
     buffer: &mut impl bytes::BufMut,
