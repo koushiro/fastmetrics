@@ -463,7 +463,7 @@ where
         let guard = self.read();
         for (labels, metric) in guard.iter() {
             if !metric.is_empty() {
-                encoder.encode(labels, metric)?;
+                encoder.encode_with_labels(metric, labels)?;
             }
         }
         Ok(())

@@ -583,7 +583,11 @@ where
         Ok(())
     }
 
-    fn encode(&mut self, label_set: &dyn EncodeLabelSet, metric: &dyn EncodeMetric) -> Result<()> {
+    fn encode_with_labels(
+        &mut self,
+        metric: &dyn EncodeMetric,
+        label_set: &dyn EncodeLabelSet,
+    ) -> Result<()> {
         self.with_extra_labels(label_set, |encoder| metric.encode(encoder))
     }
 }
