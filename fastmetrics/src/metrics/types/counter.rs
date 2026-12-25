@@ -11,63 +11,37 @@
 
 use std::{
     fmt::{self, Debug},
-    ops::AddAssign,
-    sync::{Arc, atomic::*},
+    sync::Arc,
     time::Duration,
 };
 
 use crate::{
-    encoder::{self, EncodeMetric, MetricEncoder},
+    encoder::{EncodeMetric, MetricEncoder},
     error::Result,
-    metrics::internal::lazy::{LazySource, PlainLazySource},
-    raw::{Atomic, AtomicF32, AtomicF64, MetricLabelSet, MetricType, Number, TypedMetric},
+    metrics::internal::{
+        atomic::Atomic,
+        lazy::{LazySource, PlainLazySource},
+        sealed,
+    },
+    registry::{MetricLabelSet, MetricType, TypedMetric},
 };
 
-/// A marker trait for **counter** metric value.
-pub trait CounterValue<Rhs = Self>: Number + AddAssign<Rhs> + Into<encoder::CounterValue> {
-    /// The atomic type corresponding to this counter value.
-    type Atomic: Atomic<Value = Self>;
-}
+/// A sealed marker trait for numeric types supported by [`Counter`], [`ConstCounter`], and
+/// [`LazyCounter`].
+pub trait CounterValue: sealed::CounterValue {}
 
-macro_rules! impl_counter_value_for {
-    ($($num:ident => $atomic:ident);* $(;)?) => ($(
-        impl CounterValue for $num {
-            type Atomic = $atomic;
-        }
-    )*);
-}
+impl CounterValue for u32 {}
+impl CounterValue for u64 {}
+impl CounterValue for usize {}
+impl CounterValue for f32 {}
+impl CounterValue for f64 {}
 
-impl_counter_value_for! {
-    u32 => AtomicU32;
-    u64 => AtomicU64;
-    usize => AtomicUsize;
+/// A sealed marker trait for integer counter values that support `saturating_*` operations.
+pub trait SaturatingCounterValue: CounterValue + sealed::SaturatingCounterValue {}
 
-    f32 => AtomicF32;
-    f64 => AtomicF64;
-}
-
-/// Counter values that support `saturating_*` operations.
-///
-/// This is implemented for integer counter value types only.
-pub trait SaturatingCounterValue: CounterValue {
-    /// Saturating addition.
-    ///
-    /// This clamps at the numeric maximum instead of wrapping around on overflow.
-    fn saturating_add(self, rhs: Self) -> Self;
-}
-
-macro_rules! impl_saturating_counter_value_for_uint {
-    ($($ty:ty),* $(,)?) => {$(
-        impl SaturatingCounterValue for $ty {
-            #[inline]
-            fn saturating_add(self, rhs: Self) -> Self {
-                <$ty>::saturating_add(self, rhs)
-            }
-        }
-    )*};
-}
-
-impl_saturating_counter_value_for_uint! { u32, u64, usize }
+impl SaturatingCounterValue for u32 {}
+impl SaturatingCounterValue for u64 {}
+impl SaturatingCounterValue for usize {}
 
 /// Open Metrics [`Counter`] metric, which is used to measure discrete events.
 ///
@@ -406,6 +380,8 @@ impl<N: CounterValue + 'static> EncodeMetric for LazyCounter<N> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
     use super::*;
     use crate::{metrics::check_text_encoding, registry::Unit};
 

@@ -8,16 +8,11 @@ use super::{
 };
 use crate::{
     encoder::{
-        self, CounterValue, EncodeLabelSet, EncodeLabelValue, EncodeMetric, Exemplar, GaugeValue,
-        UnknownValue,
+        self, BUCKET_LABEL, Bucket, CounterValue, EncodeLabelSet, EncodeLabelValue, EncodeMetric,
+        Exemplar, GaugeValue, QUANTILE_LABEL, Quantile, UnknownValue,
     },
     error::{Error, Result},
-    raw::{
-        MetricType, Unit,
-        bucket::{BUCKET_LABEL, Bucket},
-        quantile::{QUANTILE_LABEL, Quantile},
-    },
-    registry::{NameRule, RegisteredMetric, Registry},
+    registry::{MetricType, NameRule, RegisteredMetric, Registry, Unit},
 };
 
 pub(super) fn encode(
@@ -93,13 +88,12 @@ where
             return Ok(());
         }
 
-        let metadata = &entry.metadata;
         let canonical_family_name =
-            family_base_name(canonical_metric_name, metadata.metric_type(), self.config);
+            family_base_name(canonical_metric_name, entry.metric_type, self.config);
         let metric_name = escape_metric_name(canonical_family_name, self.config.name_policy)?;
         let quote_metric_name =
             needs_metric_name_quoting(metric_name.as_ref(), self.config.name_policy);
-        let ty = metric_type_name(metadata.metric_type(), self.config.prometheus_type_compat)?;
+        let ty = metric_type_name(entry.metric_type, self.config.prometheus_type_compat)?;
 
         // Pre-encode const_labels once for the whole family into `scratch.labels`.
         self.scratch.labels.clear();
@@ -118,8 +112,8 @@ where
         }
 
         self.encode_type(metric_name.as_ref(), quote_metric_name, ty)?;
-        self.encode_help(metric_name.as_ref(), quote_metric_name, metadata.help())?;
-        self.encode_unit(metric_name.as_ref(), quote_metric_name, metadata.unit())?;
+        self.encode_help(metric_name.as_ref(), quote_metric_name, entry.help.as_ref())?;
+        self.encode_unit(metric_name.as_ref(), quote_metric_name, entry.unit.as_ref())?;
 
         metric.encode(&mut MetricEncoder {
             writer: self.writer,

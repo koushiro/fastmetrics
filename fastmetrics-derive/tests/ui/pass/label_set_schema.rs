@@ -35,6 +35,8 @@ fn main() {
     let _labels = Labels { method: "GET", inner: InnerLabels { region: "us-east-1" }, _skip: 42 };
     let _empty = EmptyLabels { _skip: 0 };
     let _generic = GenericLabels { base: "v", extra: InnerLabels { region: "us-east-1" } };
-    <Labels as fastmetrics::raw::LabelSetSchema>::for_each_name(&mut |_| {});
-    <GenericLabels<InnerLabels> as fastmetrics::raw::LabelSetSchema>::for_each_name(&mut |_| {});
+    <Labels as fastmetrics::registry::LabelSetSchema>::for_each_name(&mut |_| {});
+    <GenericLabels<InnerLabels> as fastmetrics::registry::LabelSetSchema>::for_each_name(
+        &mut |_| {},
+    );
 }

@@ -15,8 +15,8 @@ pub enum MetricType {
 }
 
 impl MetricType {
-    /// Return the string representation for the specified metric type.
-    pub fn as_str(&self) -> &'static str {
+    /// Returns the string representation for the specified metric type.
+    pub const fn as_str(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
             Self::Gauge => "gauge",
@@ -45,7 +45,7 @@ impl fmt::Display for MetricType {
 /// # Example
 ///
 /// ```rust
-/// # use fastmetrics::raw::{MetricType, TypedMetric};
+/// # use fastmetrics::registry::{MetricType, TypedMetric};
 /// struct MyGauge;
 ///
 /// impl TypedMetric for MyGauge {

@@ -12,26 +12,25 @@
 [crates.io]: https://crates.io/crates/fastmetrics
 [whatrustisit]: https://www.whatrustisit.com
 
-A pure-Rust implementation of the [OpenMetrics] specification for transmitting cloud-native metrics at scale,
-and it's compatible with [Prometheus].
+A pure-Rust client library implementing the [Prometheus] and [OpenMetrics] specifications for transmitting cloud-native metrics at scale.
 
-[Prometheus]: https://prometheus.io
+[Prometheus]: https://prometheus.io/docs/instrumenting/exposition_formats/
 [OpenMetrics]: https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md
 
 ## Features
 
-- Full support for [OpenMetrics] specification
-- Fast encoding in both text and (optional) protobuf exposition format
+- First-class support for both [Prometheus] and [OpenMetrics] specifications
+- Fast encoding in both text and (optional) protobuf exposition formats
   - Text
     - Prometheus text: `0.0.4`, `1.0.0`
     - OpenMetrics text: `0.0.1`, `1.0.0`
     - V1 escaping schemes: `allow-utf-8`, `underscores`, `dots`, `values`
   - Protobuf (with the optional `protobuf` feature)
     - [Prometheus protobuf schema]
-- Customizable metric types (currently a set of commonly used metric types are provided)
+- Built-in metric types with extensible traits for custom metrics and formats
 - Hierarchical metric organization with namespaces and subsystems
 - Support for variable and constant labels
-- Derive macros to simplify code (e.g., like registering metrics, label handling, etc.)
+- Derive macros to simplify code (e.g., registering metrics, label handling, etc.)
 
 [Prometheus protobuf schema]: https://github.com/prometheus/client_model/blob/master/io/prometheus/client/metrics.proto
 
@@ -46,9 +45,8 @@ use fastmetrics::{
     encoder::{EncodeLabelSet, EncodeLabelValue, LabelSetEncoder, LabelValueEncoder},
     error::Result,
     format::text::{self, TextProfile},
-    metrics::{counter::Counter, family::Family},
-    raw::LabelSetSchema,
-    registry::Registry,
+    metrics::{Counter, Family},
+    registry::{LabelSetSchema, Registry},
 };
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -132,7 +130,7 @@ use fastmetrics::{
     derive::*,
     error::Result,
     format::text::{self, TextProfile},
-    metrics::{counter::Counter, family::Family},
+    metrics::{Counter, Family},
     registry::*,
 };
 

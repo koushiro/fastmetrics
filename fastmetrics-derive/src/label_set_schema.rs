@@ -24,7 +24,7 @@ pub fn expand_impl(input: &DeriveInput, parsed_fields: &[ParsedLabelField<'_>]) 
             generics
                 .make_where_clause()
                 .predicates
-                .push(parse_quote!(#ty: ::fastmetrics::raw::LabelSetSchema));
+                .push(parse_quote!(#ty: ::fastmetrics::registry::LabelSetSchema));
         }
     }
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
@@ -39,7 +39,7 @@ pub fn expand_impl(input: &DeriveInput, parsed_fields: &[ParsedLabelField<'_>]) 
             let ty = &field.ty;
             quote! {
                 #(#cfg_attrs)*
-                <#ty as ::fastmetrics::raw::LabelSetSchema>::for_each_name(f);
+                <#ty as ::fastmetrics::registry::LabelSetSchema>::for_each_name(f);
             }
         } else {
             let field_name_tokens = if let Some(rename) = &label.rename {
@@ -58,7 +58,7 @@ pub fn expand_impl(input: &DeriveInput, parsed_fields: &[ParsedLabelField<'_>]) 
 
     quote! {
         #[automatically_derived]
-        impl #impl_generics ::fastmetrics::raw::LabelSetSchema for #name #ty_generics #where_clause {
+        impl #impl_generics ::fastmetrics::registry::LabelSetSchema for #name #ty_generics #where_clause {
             fn for_each_name(f: &mut dyn ::core::ops::FnMut(&str)) {
                 let _ = &f;
                 #(#visit_stmts)*

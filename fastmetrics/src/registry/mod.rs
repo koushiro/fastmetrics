@@ -1,13 +1,22 @@
-//! Registry module provides functionality for metric collection and organization.
+//! Metric registration, organization, and schema metadata contracts.
 //!
-//! The registry is the central component that holds all metrics in an application.
-//! It supports organizing metrics hierarchically using namespaces and subsystems,
-//! and allows attaching constant labels to groups of metrics.
+//! The [`Registry`] is the central container holding all registered metrics in an application.
+//! It supports hierarchical naming via namespaces and subsystems, scoped constant labels,
+//! configurable [`NameRule`] validation, and an optional process-wide global registry.
+//!
+//! This module also defines the metadata and schema traits required to register metrics:
+//!
+//! - [`Metric`], [`TypedMetric`], [`MetricType`], [`Unit`]: metric type and unit contracts
+//! - [`LabelSetSchema`], [`MetricLabelSet`]: compile-time/registration-time label schema validation
+//! - [`Register`]: batch registration for metric structs (also derivable via `#[derive(Register)]`)
 //!
 //! See [`Registry`] for more details.
 
 mod global;
+mod label_set;
 mod register;
+mod types;
+mod unit;
 mod validate;
 
 use std::{
@@ -17,15 +26,10 @@ use std::{
 };
 
 pub(crate) use self::validate::{is_legacy_label_name, is_legacy_metric_name};
-pub use self::{global::*, register::*, validate::NameRule};
-pub use crate::raw::Unit;
+pub use self::{global::*, label_set::*, register::*, types::*, unit::*, validate::NameRule};
 use crate::{
-    encoder::EncodeMetric,
+    encoder::{BUCKET_LABEL, EncodeMetric, QUANTILE_LABEL},
     error::{Error, Result},
-    raw::{
-        LabelSetSchema, Metadata, MetricLabelSet, MetricType, TypedMetric, bucket::BUCKET_LABEL,
-        quantile::QUANTILE_LABEL,
-    },
     registry::validate::*,
 };
 
@@ -112,7 +116,10 @@ pub struct Registry {
 type ConstLabels = Arc<[(Cow<'static, str>, Cow<'static, str>)]>;
 
 pub(crate) struct RegisteredMetric {
-    pub(crate) metadata: Metadata,
+    pub(crate) help: Cow<'static, str>,
+    pub(crate) metric_type: MetricType,
+    pub(crate) unit: Option<Unit>,
+
     pub(crate) const_labels: ConstLabels,
     pub(crate) metric: Box<dyn EncodeMetric + 'static>,
 }
@@ -269,10 +276,9 @@ impl Registry {
     ///
     /// ```rust
     /// # use fastmetrics::{
-    /// #    error::Result,
-    /// #     metrics::histogram::Histogram,
-    /// #     raw::metadata::Unit,
-    /// #     registry::Registry,
+    /// #     error::Result,
+    /// #     metrics::Histogram,
+    /// #     registry::{Registry, Unit},
     /// # };
     /// #
     /// # fn main() -> Result<()> {
@@ -423,7 +429,7 @@ impl Registry {
         }
 
         // 3. Build canonical family name and check name / sample-suffix collisions
-        let family_name = build_family_name(self.namespace(), name.clone(), unit.as_ref());
+        let family_name = build_family_name(self.namespace(), name, unit.as_ref());
         if self.metrics.contains_key(&family_name) {
             return Err(
                 Error::duplicated("metric already exists").with_context("metric", family_name)
@@ -443,14 +449,15 @@ impl Registry {
         }
 
         // 4. Commit claimed names and metric entry
-        let metadata = Metadata::new(name, help, metric_type, unit);
         for claimed_name in claimed {
             self.claimed_names.insert(claimed_name, family_name.clone());
         }
         self.metrics.insert(
             family_name,
             RegisteredMetric {
-                metadata,
+                help,
+                metric_type,
+                unit,
                 const_labels: Arc::clone(&self.const_labels),
                 metric: Box::new(metric),
             },

@@ -14,8 +14,7 @@ use crate::{
         state_set::{StateSet, StateSetValue},
         unknown::Unknown,
     },
-    raw::{LabelSetSchema, MetricLabelSet, MetricType, TypedMetric},
-    registry::{NameRule, Registry, Unit},
+    registry::{LabelSetSchema, MetricLabelSet, MetricType, NameRule, Registry, TypedMetric, Unit},
 };
 
 #[test]

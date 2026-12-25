@@ -11,7 +11,7 @@ use std::{
 use crate::{
     encoder::{EncodeMetric, MetricEncoder},
     error::Result,
-    raw::{MetricLabelSet, MetricType, TypedMetric},
+    registry::{MetricLabelSet, MetricType, TypedMetric},
 };
 
 /// A marker trait for **stateset** metric value.

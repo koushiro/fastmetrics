@@ -41,5 +41,5 @@ fn main() {
     };
 
     let _as_label_set: &dyn fastmetrics::encoder::EncodeLabelSet = &labels;
-    <Labels as fastmetrics::raw::LabelSetSchema>::for_each_name(&mut |_| {});
+    <Labels as fastmetrics::registry::LabelSetSchema>::for_each_name(&mut |_| {});
 }
