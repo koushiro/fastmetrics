@@ -330,11 +330,7 @@ pub fn setup_fastmetrics_registry(
     observe_time: u32,
     name_rule: fastmetrics::registry::NameRule,
 ) -> fastmetrics::registry::Registry {
-    use fastmetrics::metrics::{
-        counter::Counter,
-        family::Family,
-        histogram::{Histogram, exponential_buckets},
-    };
+    use fastmetrics::metrics::{Counter, Family, Histogram, histogram::exponential_buckets};
 
     let mut rng = rand::rng();
 

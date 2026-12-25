@@ -2,12 +2,12 @@ use anyhow::Result;
 use fastmetrics::{
     derive::*,
     format::text::{self, TextProfile},
-    metrics::{Counter, Family, Gauge, Histogram, histogram::exponential_buckets},
+    metrics::{Counter, Family, FixedFamily, Gauge, Histogram, histogram::exponential_buckets},
     registry::*,
 };
 use rand::RngExt;
 
-#[derive(Clone, Eq, PartialEq, Hash, LabelSet)]
+#[derive(Clone, Eq, PartialEq, Hash, LabelSet, FixedCardinality)]
 struct Labels {
     number: Number,
 }
@@ -22,7 +22,7 @@ impl Labels {
     }
 }
 
-#[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue)]
+#[derive(Clone, Eq, PartialEq, Hash, EncodeLabelValue, FixedCardinality)]
 enum Number {
     Odd,
     Even,
@@ -35,6 +35,10 @@ struct DemoMetrics {
     /// My counter help
     #[register(rename = "my_counter")]
     counter_family: Family<Labels, Counter>,
+
+    /// My fixed counter help
+    #[register(rename = "my_fixed_counter")]
+    fixed_counter_family: FixedFamily<Labels, Counter>,
 
     /// My gauge help line 1
     /// help line 2
@@ -97,6 +101,7 @@ impl DemoMetrics {
     fn new() -> Self {
         Self {
             counter_family: Default::default(),
+            fixed_counter_family: Default::default(),
             gauge: Default::default(),
             counter: Default::default(),
             override_help_counter: Default::default(),
@@ -119,6 +124,7 @@ fn main() -> Result<()> {
         let random = rng.random_range(0..100u64);
         let labels = if random % 2 == 0 { Labels::even() } else { Labels::odd() };
         metrics.counter_family.with_or_new(&labels, |counter| counter.inc());
+        metrics.fixed_counter_family.get_or_new(&labels).inc();
 
         metrics.gauge.set(rng.random_range(-100..100i64));
         metrics.counter.inc();
