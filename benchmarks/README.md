@@ -3,12 +3,37 @@
 - Hardware: Apple M1 Pro
 - Toolchain: rustc 1.100.1 (20ddd0171 2026-11-25)
 
+## Summary
+
+Median latency and relative ratio against `fastmetrics` (`1.00x`, lower is faster).
+
+| Benchmark | `fastmetrics` | `measured` | `prometheus-client` | `prometheus` | `metrics` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `counter(u64)::inc` | **2.20 ns** (`1.00x`) | 2.21 ns (`1.01x`) | 2.16 ns (`0.98x`) | 2.31 ns (`1.05x`) | 7.19 ns (`3.27x`) |
+| `counter(f64)::inc` | **5.67 ns** (`1.00x`) | — | 5.63 ns (`0.99x`) | 10.82 ns (`1.91x`) | 7.18 ns (`1.27x`) |
+| `gauge(i64)::set` | **719 ps** (`1.00x`) | 1.02 ns (`1.41x`) | 1.91 ns (`2.66x`) | 679 ps (`0.94x`) | 7.25 ns (`10.09x`) |
+| `gauge(i64)::inc_by` | **2.18 ns** (`1.00x`) | 2.18 ns (`1.00x`) | 2.33 ns (`1.07x`) | 2.17 ns (`1.00x`) | 6.89 ns (`3.16x`) |
+| `gauge(f64)::inc_by` | **5.71 ns** (`1.00x`) | 10.89 ns (`1.91x`) | 5.75 ns (`1.01x`) | 10.82 ns (`1.90x`) | 6.87 ns (`1.20x`) |
+| `histogram::observe` | **5.78 ns** (`1.00x`) | 12.31 ns (`2.13x`) | 9.07 ns (`1.57x`) | 11.09 ns (`1.92x`) | 11.94 ns (`2.06x`) |
+| `family` (custom labels) | **8.66 ns** fixed (`1.00x`)<br>17.62 ns dynamic (`2.03x`)<br>5.79 ns cached (`0.67x`) | 11.23 ns (`1.30x`) | 37.83 ns (`4.37x`) | 25.50 ns (`2.94x`) | 11.71 ns cached (`1.35x`)<br>107.97 ns dynamic (`12.47x`) |
+| `text::encode` (10×10k) | **125.0 µs** (`1.00x`) | 224.7 µs (`1.80x`) | 357.7 µs (`2.86x`) | 685.3 µs (`5.48x`) | 9.56 ms (`76.43x`) |
+| `text::encode` (100×10k) | **1.30 ms** (`1.00x`) | 2.29 ms (`1.76x`) | 3.50 ms (`2.70x`) | 6.68 ms (`5.15x`) | 98.06 ms (`75.67x`) |
+| `protobuf::encode` (10×10k) | **40.3 µs** (`1.00x`) | 51.2 µs (`1.27x`) | 273.8 µs (`6.80x`) | 191.5 µs (`4.76x`) | 9.50 ms (`235.99x`) |
+| `protobuf::encode` (100×10k) | **389.8 µs** (`1.00x`) | 522.1 µs (`1.34x`) | 2.79 ms (`7.17x`) | 2.02 ms (`5.19x`) | 98.42 ms (`252.52x`) |
+
+> Notes:
+> - `family` updates both a `Counter` and a `Histogram` per iteration; ratios are relative to `fastmetrics_fixed`.
+> - `text::encode` compares each crate's primary text format (`prometheus 0.0.4` or `openmetrics 0.0.1` for `prometheus-client`); `metrics` uses `metrics-exporter-prometheus`.
+
 ## Metric
 
 ```bash
 cargo bench --bench metric -- --quiet
 # Or `just bench metric`
 ```
+
+<details>
+<summary>Raw Criterion output</summary>
 
 ```text
 counter(u64)::inc/metrics
@@ -116,6 +141,8 @@ histogram::observe/fastmetrics
                         time:   [5.7484 ns 5.7828 ns 5.8258 ns]
 ```
 
+</details>
+
 ## Metric Family
 
 ```bash
@@ -124,6 +151,9 @@ cargo bench --bench family -- --quiet
 ```
 
 Each group of families includes a counter (u64) family and a histogram family.
+
+<details>
+<summary>Raw Criterion output</summary>
 
 ```text
 family with empty labels/metrics_cached
@@ -176,6 +206,8 @@ family with Vec<(String, String)> labels/fastmetrics
                         time:   [84.877 ns 85.716 ns 86.976 ns]
 ```
 
+</details>
+
 ## Text Encoding
 
 ```bash
@@ -184,6 +216,9 @@ cargo bench --bench text -- --quiet
 ```
 
 Each group of metrics includes a counter (u64) and a histogram.
+
+<details>
+<summary>Raw Criterion output</summary>
 
 ```text
 text::encode/metrics_exporter_prometheus (prometheus 0.0.4): 10 metrics * 100 times
@@ -387,6 +422,8 @@ text::encode/fastmetrics (openmetrics 1.0.0, utf8 + underscores): 100 metrics * 
                         time:   [1.5185 ms 1.5296 ms 1.5439 ms]
 ```
 
+</details>
+
 ## Protobuf Encoding
 
 - metrics-exporter-prometheus: use the [prost] crate for (prometheus) protobuf encoding
@@ -405,6 +442,9 @@ cargo bench --bench protobuf -- --quiet
 ```
 
 Each group of metrics includes a counter (u64) and a histogram.
+
+<details>
+<summary>Raw Criterion output</summary>
 
 ```text
 protobuf::encode/metrics_exporter_prometheus (prost/prometheus): 10 metrics * 100 times
@@ -495,3 +535,5 @@ protobuf::encode/prometheus_client (prost/prometheus): 100 metrics * 100000 time
 protobuf::encode/fastmetrics (self/prometheus): 100 metrics * 100000 times
                         time:   [394.59 µs 396.30 µs 398.18 µs]
 ```
+
+</details>

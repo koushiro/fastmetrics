@@ -196,7 +196,18 @@ See [documentation](https://docs.rs/fastmetrics) and [examples](https://github.c
 
 ## Performance
 
-See [benchmarks](https://github.com/koushiro/fastmetrics/blob/main/benchmarks/README.md) for more details
+Measured on Apple M1 Pro (`rustc 1.100.1`), showing median latency and relative ratio against `fastmetrics` (`1.00x`, lower is faster):
+
+| Benchmark | `fastmetrics` | `measured` | `prometheus-client` | `prometheus` | `metrics` |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `counter(u64)::inc` | **2.20 ns** (`1.00x`) | 2.21 ns (`1.01x`) | 2.16 ns (`0.98x`) | 2.31 ns (`1.05x`) | 7.19 ns (`3.27x`) |
+| `gauge(i64)::set` | **719 ps** (`1.00x`) | 1.02 ns (`1.41x`) | 1.91 ns (`2.66x`) | 679 ps (`0.94x`) | 7.25 ns (`10.09x`) |
+| `histogram::observe` | **5.78 ns** (`1.00x`) | 12.31 ns (`2.13x`) | 9.07 ns (`1.57x`) | 11.09 ns (`1.92x`) | 11.94 ns (`2.06x`) |
+| `family` (custom labels) | **8.66 ns** fixed (`1.00x`)<br>17.62 ns dynamic (`2.03x`)<br>5.79 ns cached (`0.67x`) | 11.23 ns (`1.30x`) | 37.83 ns (`4.37x`) | 25.50 ns (`2.94x`) | 11.71 ns cached (`1.35x`)<br>107.97 ns dynamic (`12.47x`) |
+| `text::encode` (100×10k) | **1.30 ms** (`1.00x`) | 2.29 ms (`1.76x`) | 3.50 ms (`2.70x`) | 6.68 ms (`5.15x`) | 98.06 ms (`75.67x`) |
+| `protobuf::encode` (100×10k) | **389.8 µs** (`1.00x`) | 522.1 µs (`1.34x`) | 2.79 ms (`7.17x`) | 2.02 ms (`5.19x`) | 98.42 ms (`252.52x`) |
+
+See [benchmarks](https://github.com/koushiro/fastmetrics/blob/main/benchmarks/README.md) for full results and methodology.
 
 ## Acknowledgment
 
