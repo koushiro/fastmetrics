@@ -213,6 +213,18 @@ impl Registry {
     pub fn name_rule(&self) -> NameRule {
         self.name_rule
     }
+
+    /// Returns the number of registered metric families in this [`Registry`].
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.metrics.len()
+    }
+
+    /// Returns `true` if no metric families are registered in this [`Registry`].
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.metrics.is_empty()
+    }
 }
 
 // register
@@ -1028,6 +1040,9 @@ mod tests {
     #[test]
     fn test_metrics_stored_in_global_alphabetical_order() -> Result<()> {
         let mut registry = Registry::default();
+        assert!(registry.is_empty());
+        assert_eq!(registry.len(), 0);
+
         registry.register("z_root", "Z", DummyGauge)?;
         registry.with_subsystem("m_sub", |sub| {
             sub.register("b_metric", "B", DummyGauge)?;
@@ -1036,6 +1051,8 @@ mod tests {
         })?;
         registry.register("a_root", "A", DummyGauge)?;
 
+        assert!(!registry.is_empty());
+        assert_eq!(registry.len(), 4);
         let names: Vec<&str> = registry.metrics.keys().map(Cow::as_ref).collect();
         assert_eq!(names, vec!["a_root", "m_sub_a_metric", "m_sub_b_metric", "z_root"]);
 

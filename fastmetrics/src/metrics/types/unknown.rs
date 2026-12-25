@@ -25,34 +25,34 @@ impl UnknownValue for f64 {}
 ///
 /// A point in a metric with the [`Unknown`] type **MUST** have a single value.
 #[derive(Clone, Debug, Default)]
-pub struct Unknown<T> {
-    value: T,
+pub struct Unknown<N = i64> {
+    value: N,
 }
 
-impl<T: UnknownValue> Unknown<T> {
-    /// Create an [`Unknown`] metric with the given unknown value.
-    pub const fn new(value: T) -> Self {
+impl<N: UnknownValue> Unknown<N> {
+    /// Creates an [`Unknown`] metric with the given unknown value.
+    pub const fn new(value: N) -> Self {
         Self { value }
     }
 
-    /// Get the unknown value of the [`Unknown`] metric.
+    /// Gets the unknown value of the [`Unknown`] metric.
     #[inline]
-    pub const fn get(&self) -> &T {
-        &self.value
+    pub const fn get(&self) -> N {
+        self.value
     }
 }
 
-impl<T: UnknownValue> TypedMetric for Unknown<T> {
+impl<N> TypedMetric for Unknown<N> {
     const TYPE: MetricType = MetricType::Unknown;
 }
 
-impl<T: UnknownValue> MetricLabelSet for Unknown<T> {
+impl<N> MetricLabelSet for Unknown<N> {
     type LabelSet = ();
 }
 
-impl<T: UnknownValue> EncodeMetric for Unknown<T> {
+impl<N: UnknownValue> EncodeMetric for Unknown<N> {
     fn encode(&self, encoder: &mut dyn MetricEncoder) -> Result<()> {
-        encoder.encode_unknown((*self.get()).into(), None)
+        encoder.encode_unknown(self.get().into(), None)
     }
 }
 
@@ -63,6 +63,8 @@ mod tests {
 
     #[test]
     fn test_text_encoding() {
+        assert_eq!(<Unknown>::default().get(), 0_i64);
+
         check_text_encoding(
             |registry| {
                 let unknown = Unknown::new(1);
