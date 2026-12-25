@@ -26,25 +26,15 @@
 
 use std::{sync::Arc, time::Duration};
 
-use crate::metrics::{
-    counter::{CounterValue, LazyCounter},
-    gauge::{GaugeValue, LazyGauge},
+use crate::{
+    metrics::{
+        counter::{CounterValue, LazyCounter},
+        gauge::{GaugeValue, LazyGauge},
+    },
+    registry::scrape::{ScrapeKey, next_scrape_key},
 };
 
-mod id;
-mod scrape_ctx;
 mod source;
-
-use self::id::LazyGroupId;
-
-/// Runs `f` inside a crate-internal scrape scope on the current thread.
-///
-/// While inside `f`, grouped lazy metrics derived from [`LazyGroup`] share a single cached sample
-/// per scrape.
-#[inline]
-pub(crate) fn with_scope<R>(f: impl FnOnce() -> R) -> R {
-    scrape_ctx::with_scope(f)
-}
 
 /// A group of lazily-evaluated metrics sharing a single sample per scrape.
 ///
@@ -70,13 +60,13 @@ pub(crate) fn with_scope<R>(f: impl FnOnce() -> R) -> R {
 /// // register `a` and `b` as usual...
 /// ```
 pub struct LazyGroup<S> {
-    pub(crate) id: LazyGroupId,
+    pub(crate) key: ScrapeKey,
     pub(crate) sample: Arc<dyn Fn() -> S + Send + Sync>,
 }
 
 impl<S> Clone for LazyGroup<S> {
     fn clone(&self) -> Self {
-        Self { id: self.id, sample: Arc::clone(&self.sample) }
+        Self { key: self.key, sample: Arc::clone(&self.sample) }
     }
 }
 
@@ -86,8 +76,8 @@ where
 {
     /// Creates a new `LazyGroup` with the provided sampler.
     pub fn new(sample: impl Fn() -> S + Send + Sync + 'static) -> Self {
-        let id = id::next_lazy_group_id();
-        Self { id, sample: Arc::new(sample) }
+        let key = next_scrape_key();
+        Self { key, sample: Arc::new(sample) }
     }
 
     /// Creates a lazy counter derived from the shared sample.
@@ -135,6 +125,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::registry::scrape::{is_active, with_scope};
 
     #[test]
     fn test_samples_once_per_scope_and_falls_back_outside_scope() {
@@ -241,10 +232,116 @@ mod tests {
         assert!(panicked.is_err());
 
         // TLS stack must be clean; next scope gets a fresh sample
-        assert!(!scrape_ctx::is_active());
+        assert!(!is_active());
         with_scope(|| {
             assert_eq!(metric.fetch(), 2);
         });
         assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn test_registry_scrape_shares_lazy_group_sample() {
+        use crate::{
+            encoder::{
+                Bucket, CounterValue, EncodeLabelSet, EncodeMetric, Exemplar, GaugeValue,
+                MetricEncoder, Quantile, UnknownValue,
+            },
+            error::Result,
+            registry::Registry,
+        };
+
+        #[derive(Default)]
+        struct CaptureEncoder(Vec<u64>);
+
+        impl MetricEncoder for CaptureEncoder {
+            fn encode_unknown(&mut self, _: UnknownValue, _: Option<Duration>) -> Result<()> {
+                Ok(())
+            }
+            fn encode_gauge(&mut self, v: GaugeValue, _: Option<Duration>) -> Result<()> {
+                if let GaugeValue::I64(n) = v {
+                    self.0.push(n as u64);
+                }
+                Ok(())
+            }
+            fn encode_counter(
+                &mut self,
+                total: CounterValue,
+                _: Option<Exemplar<'_>>,
+                _: Option<Duration>,
+                _: Option<Duration>,
+            ) -> Result<()> {
+                if let CounterValue::U64(n) = total {
+                    self.0.push(n);
+                }
+                Ok(())
+            }
+            fn encode_stateset(&mut self, _: &[(&str, bool)], _: Option<Duration>) -> Result<()> {
+                Ok(())
+            }
+            fn encode_info(&mut self, _: &dyn EncodeLabelSet, _: Option<Duration>) -> Result<()> {
+                Ok(())
+            }
+            fn encode_histogram(
+                &mut self,
+                _: &[Bucket],
+                _: Option<&[Option<Exemplar<'_>>]>,
+                _: u64,
+                _: f64,
+                _: Option<Duration>,
+                _: Option<Duration>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn encode_gauge_histogram(
+                &mut self,
+                _: &[Bucket],
+                _: Option<&[Option<Exemplar<'_>>]>,
+                _: u64,
+                _: f64,
+                _: Option<Duration>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn encode_summary(
+                &mut self,
+                _: &[Quantile],
+                _: u64,
+                _: f64,
+                _: Option<Duration>,
+                _: Option<Duration>,
+            ) -> Result<()> {
+                Ok(())
+            }
+            fn encode_with_labels(
+                &mut self,
+                metric: &dyn EncodeMetric,
+                _: &dyn EncodeLabelSet,
+            ) -> Result<()> {
+                metric.encode(self)
+            }
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let group = LazyGroup::new({
+            let calls = Arc::clone(&calls);
+            move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
+        });
+
+        let mut registry = Registry::default();
+        registry.register("a_counter", "Counter", group.counter(|v| *v)).unwrap();
+        registry.register("b_gauge", "Gauge", group.gauge(|v| *v as i64)).unwrap();
+
+        let captured = registry
+            .scrape(|view| -> Result<Vec<u64>> {
+                let mut enc = CaptureEncoder::default();
+                for (_, entry) in view {
+                    entry.metric().encode(&mut enc)?;
+                }
+                Ok(enc.0)
+            })
+            .unwrap();
+
+        assert_eq!(captured, vec![1, 1]);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }

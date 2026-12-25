@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     error::{Error, Result},
-    registry::{MetricType, Registry},
+    registry::{MetricType, ScrapeView},
 };
 
 #[derive(Clone, Copy)]
@@ -77,8 +77,8 @@ impl LabelTracker {
 
 /// Checks that no two non-empty metric families or their emitted sample series collide after
 /// lossy name escaping.
-pub(super) fn check_family_names(registry: &Registry, config: ProfileConfig) -> Result<()> {
-    let family_count = registry.metrics.len();
+pub(super) fn check_family_names(view: ScrapeView<'_>, config: ProfileConfig) -> Result<()> {
+    let family_count = view.len();
     // mapping: escaped metric family name => canonical metric family name
     let mut escaped_family_to_canonical: HashMap<String, &str> =
         HashMap::with_capacity(family_count);
@@ -86,13 +86,12 @@ pub(super) fn check_family_names(registry: &Registry, config: ProfileConfig) -> 
     let mut escaped_sample_to_canonical: HashMap<String, &str> =
         HashMap::with_capacity(family_count * 2);
 
-    for (metric_name, entry) in &registry.metrics {
-        if entry.metric.is_empty() {
+    for (canonical_name, entry) in view {
+        if entry.metric().is_empty() {
             continue;
         }
 
-        let canonical_name = metric_name.as_ref();
-        let metric_type = entry.metric_type;
+        let metric_type = entry.metric_type();
         let family_base = family_base_name(canonical_name, metric_type, config);
         let escaped_name = escape_metric_name(family_base, config.name_policy)?.into_owned();
 

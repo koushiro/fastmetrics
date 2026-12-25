@@ -66,5 +66,5 @@ pub fn encode(
     registry: &Registry,
     profile: TextProfile,
 ) -> Result<()> {
-    crate::metrics::lazy_group::with_scope(|| encoder::encode(writer, registry, profile.into()))
+    registry.scrape(|view| encoder::encode(writer, view, profile.into()))
 }

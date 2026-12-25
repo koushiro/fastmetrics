@@ -8,12 +8,14 @@
 
 use std::{marker::PhantomData, rc::Rc, sync::Arc, time::Duration};
 
-use super::scrape_ctx;
-use crate::metrics::{
-    counter::{CounterValue, LazyCounter},
-    gauge::{GaugeValue, LazyGauge},
-    internal::lazy::LazySource,
-    lazy_group::LazyGroup,
+use crate::{
+    metrics::{
+        counter::{CounterValue, LazyCounter},
+        gauge::{GaugeValue, LazyGauge},
+        internal::lazy::LazySource,
+        lazy_group::LazyGroup,
+    },
+    registry::scrape,
 };
 
 /// Constructs a `LazyCounter` derived from the shared `LazyGroup` sample.
@@ -68,19 +70,19 @@ where
 {
     #[inline]
     fn load(&self) -> N {
-        if !scrape_ctx::is_active() {
+        if !scrape::is_active() {
             let sample = (self.group.sample.as_ref())();
             return (self.map)(&sample);
         }
 
-        if let Some(cached) = scrape_ctx::get::<S>(self.group.id) {
+        if let Some(cached) = scrape::get::<S>(self.group.key) {
             return (self.map)(&cached);
         }
 
         // Execute user sampler outside any TLS `RefCell` borrow so re-entrant
         // `LazyGroup` fetches or nested scrapes cannot trigger `BorrowMutError`.
         let sample = Rc::new((self.group.sample.as_ref())());
-        let sample = scrape_ctx::insert_if_absent(self.group.id, sample);
+        let sample = scrape::insert_if_absent(self.group.key, sample);
         (self.map)(&sample)
     }
 }

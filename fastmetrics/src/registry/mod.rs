@@ -4,17 +4,20 @@
 //! It supports hierarchical naming via namespaces and subsystems, scoped constant labels,
 //! configurable [`NameRule`] validation, and an optional process-wide global registry.
 //!
-//! This module also defines the metadata and schema traits required to register metrics:
+//! This module also defines the metadata, schema, and read-only scrape traits/types:
 //!
 //! - [`Metric`], [`TypedMetric`], [`MetricType`], [`Unit`]: metric type and unit contracts
 //! - [`LabelSetSchema`], [`MetricLabelSet`]: compile-time/registration-time label schema validation
 //! - [`Register`]: batch registration for metric structs (also derivable via `#[derive(Register)]`)
+//! - [`Registry::scrape`], [`ScrapeView`], [`MetricEntry`]: read-only traversal for built-in and
+//!   custom exposition formats
 //!
 //! See [`Registry`] for more details.
 
 mod global;
 mod label_set;
 mod register;
+pub(crate) mod scrape;
 mod types;
 mod unit;
 mod validate;
@@ -26,7 +29,15 @@ use std::{
 };
 
 pub(crate) use self::validate::{is_legacy_label_name, is_legacy_metric_name};
-pub use self::{global::*, label_set::*, register::*, types::*, unit::*, validate::NameRule};
+pub use self::{
+    global::*,
+    label_set::*,
+    register::*,
+    scrape::{ScrapeIter, ScrapeView},
+    types::*,
+    unit::*,
+    validate::NameRule,
+};
 use crate::{
     encoder::{BUCKET_LABEL, EncodeMetric, QUANTILE_LABEL},
     error::{Error, Result},
@@ -69,7 +80,7 @@ impl<T> Metric for T where T: TypedMetric + MetricLabelSet + EncodeMetric + 'sta
 ///     .with_const_labels([("env", "prod")])
 ///     .build()?;
 /// assert_eq!(registry.namespace(), Some("myapp"));
-/// assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
+/// assert_eq!(registry.const_labels(), [("env".into(), "prod".into())]);
 ///
 /// // Register metrics into the registry
 /// let uptime_seconds = <Gauge>::default();
@@ -78,7 +89,7 @@ impl<T> Metric for T where T: TypedMetric + MetricLabelSet + EncodeMetric + 'sta
 /// // Register metrics under a `database` subsystem
 /// registry.with_subsystem("database", |db| {
 ///     assert_eq!(db.namespace(), Some("myapp_database"));
-///     assert_eq!(db.constant_labels(), [("env".into(), "prod".into())]);
+///     assert_eq!(db.const_labels(), [("env".into(), "prod".into())]);
 ///
 ///     let db_connections = <Gauge>::default();
 ///     db.register("connections", "Active database connections", db_connections.clone())?;
@@ -88,7 +99,7 @@ impl<T> Metric for T where T: TypedMetric + MetricLabelSet + EncodeMetric + 'sta
 ///         mysql.with_const_labels([("engine", "innodb")], |mysql| {
 ///             assert_eq!(mysql.namespace(), Some("myapp_database_mysql"));
 ///             assert_eq!(
-///                 mysql.constant_labels(),
+///                 mysql.const_labels(),
 ///                 [("env".into(), "prod".into()), ("engine".into(), "innodb".into())],
 ///             );
 ///
@@ -107,21 +118,55 @@ pub struct Registry {
     name_rule: NameRule,
     const_labels: ConstLabels,
 
-    // mapping: [namespace_]name[_unit] => metric
-    pub(crate) metrics: BTreeMap<Cow<'static, str>, RegisteredMetric>,
+    // mapping: [namespace_]name[_unit] => metric entry
+    metrics: BTreeMap<Cow<'static, str>, MetricEntry>,
     // mapping: claimed name => [namespace_]name[_unit]
     claimed_names: HashMap<Cow<'static, str>, Cow<'static, str>>,
 }
 
 type ConstLabels = Arc<[(Cow<'static, str>, Cow<'static, str>)]>;
 
-pub(crate) struct RegisteredMetric {
-    pub(crate) help: Cow<'static, str>,
-    pub(crate) metric_type: MetricType,
-    pub(crate) unit: Option<Unit>,
+/// A read-only entry for a metric family registered in a [`Registry`].
+///
+/// Entries are exposed to exposition encoders through [`Registry::scrape`] and [`ScrapeView`].
+pub struct MetricEntry {
+    help: Cow<'static, str>,
+    metric_type: MetricType,
+    unit: Option<Unit>,
+    const_labels: ConstLabels,
+    metric: Box<dyn EncodeMetric + 'static>,
+}
 
-    pub(crate) const_labels: ConstLabels,
-    pub(crate) metric: Box<dyn EncodeMetric + 'static>,
+impl MetricEntry {
+    /// Returns the raw UTF-8 help text for this metric family.
+    #[inline]
+    pub fn help(&self) -> &str {
+        self.help.as_ref()
+    }
+
+    /// Returns the [`MetricType`] of this metric family.
+    #[inline]
+    pub const fn metric_type(&self) -> MetricType {
+        self.metric_type
+    }
+
+    /// Returns the optional [`Unit`] associated with this metric family.
+    #[inline]
+    pub fn unit(&self) -> Option<&Unit> {
+        self.unit.as_ref()
+    }
+
+    /// Returns the constant labels attached to this metric family.
+    #[inline]
+    pub fn const_labels(&self) -> &[(Cow<'static, str>, Cow<'static, str>)] {
+        self.const_labels.as_ref()
+    }
+
+    /// Returns the metric instance to encode for this family.
+    #[inline]
+    pub fn metric(&self) -> &dyn EncodeMetric {
+        self.metric.as_ref()
+    }
 }
 
 /// A builder for constructing [`Registry`] instances with custom configuration.
@@ -211,8 +256,8 @@ impl Registry {
         self.namespace.as_deref()
     }
 
-    /// Returns the `constant labels` of [`Registry`].
-    pub fn constant_labels(&self) -> &[(Cow<'static, str>, Cow<'static, str>)] {
+    /// Returns the constant labels of [`Registry`].
+    pub fn const_labels(&self) -> &[(Cow<'static, str>, Cow<'static, str>)] {
         &self.const_labels
     }
 
@@ -231,6 +276,41 @@ impl Registry {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.metrics.is_empty()
+    }
+
+    /// Runs `f` within a scrape scope, providing read-only access to all registered metric
+    /// families in deterministic alphabetical order.
+    ///
+    /// Both built-in exposition encoders ([`crate::format::text::encode`],
+    /// `crate::format::protobuf::encode`) and custom format implementations should traverse a
+    /// [`Registry`] through this method so scrape-scoped samplers (such as
+    /// [`crate::metrics::LazyGroup`]) share a single snapshot for the duration of the scrape.
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// # use fastmetrics::{
+    /// #     error::Result,
+    /// #     metrics::Counter,
+    /// #     registry::{MetricType, Registry},
+    /// # };
+    /// #
+    /// # fn main() -> Result<()> {
+    /// let mut registry = Registry::default();
+    /// registry.register("requests", "Total requests", <Counter>::default())?;
+    ///
+    /// let names: Vec<(String, MetricType)> = registry.scrape(|view| {
+    ///     view.iter()
+    ///         .map(|(name, entry)| (name.to_owned(), entry.metric_type()))
+    ///         .collect()
+    /// });
+    /// assert_eq!(names, vec![("requests".to_owned(), MetricType::Counter)]);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[inline]
+    pub fn scrape<R>(&self, f: impl FnOnce(ScrapeView<'_>) -> R) -> R {
+        scrape::with_scope(|| f(ScrapeView::new(self)))
     }
 }
 
@@ -454,7 +534,7 @@ impl Registry {
         }
         self.metrics.insert(
             family_name,
-            RegisteredMetric {
+            MetricEntry {
                 help,
                 metric_type,
                 unit,
@@ -494,11 +574,11 @@ impl Registry {
     ///
     /// registry.with_subsystem("subsystem1", |sub1| {
     ///     assert_eq!(sub1.namespace(), Some("myapp_subsystem1"));
-    ///     assert_eq!(sub1.constant_labels(), [("env".into(), "prod".into())]);
+    ///     assert_eq!(sub1.const_labels(), [("env".into(), "prod".into())]);
     ///
     ///     sub1.with_subsystem("subsystem2", |sub2| {
     ///         assert_eq!(sub2.namespace(), Some("myapp_subsystem1_subsystem2"));
-    ///         assert_eq!(sub2.constant_labels(), [("env".into(), "prod".into())]);
+    ///         assert_eq!(sub2.const_labels(), [("env".into(), "prod".into())]);
     ///         Ok(())
     ///     })
     /// })?;
@@ -562,7 +642,7 @@ impl Registry {
     ///
     /// registry.with_const_labels([("env", "prod"), ("service", "api")], |reg| {
     ///     assert_eq!(
-    ///         reg.constant_labels(),
+    ///         reg.const_labels(),
     ///         [
     ///             ("env".into(), "prod".into()),
     ///             ("region".into(), "us-west".into()),
@@ -573,7 +653,7 @@ impl Registry {
     /// })?;
     ///
     /// assert_eq!(
-    ///     registry.constant_labels(),
+    ///     registry.const_labels(),
     ///     [("env".into(), "dev".into()), ("region".into(), "us-west".into())]
     /// );
     /// # Ok(())
@@ -720,31 +800,31 @@ mod tests {
             .with_const_labels([("env", "prod")])
             .build()?;
         assert_eq!(registry.namespace(), Some("myapp"));
-        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
+        assert_eq!(registry.const_labels(), [("env".into(), "prod".into())]);
 
         registry.with_subsystem("subsystem1", |sub1| {
             assert_eq!(sub1.namespace(), Some("myapp_subsystem1"));
-            assert_eq!(sub1.constant_labels(), [("env".into(), "prod".into())]);
+            assert_eq!(sub1.const_labels(), [("env".into(), "prod".into())]);
             Ok(())
         })?;
         assert_eq!(registry.namespace(), Some("myapp"));
-        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
+        assert_eq!(registry.const_labels(), [("env".into(), "prod".into())]);
 
         registry.with_subsystem("subsystem2", |sub2| {
             assert_eq!(sub2.namespace(), Some("myapp_subsystem2"));
-            assert_eq!(sub2.constant_labels(), [("env".into(), "prod".into())]);
+            assert_eq!(sub2.const_labels(), [("env".into(), "prod".into())]);
             Ok(())
         })?;
 
         registry.with_subsystem("subsystem1", |sub1| {
             sub1.with_subsystem("subsystem2", |nested| {
                 assert_eq!(nested.namespace(), Some("myapp_subsystem1_subsystem2"));
-                assert_eq!(nested.constant_labels(), [("env".into(), "prod".into())]);
+                assert_eq!(nested.const_labels(), [("env".into(), "prod".into())]);
                 Ok(())
             })
         })?;
         assert_eq!(registry.namespace(), Some("myapp"));
-        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
+        assert_eq!(registry.const_labels(), [("env".into(), "prod".into())]);
 
         // Restores namespace even when the closure returns an error
         let err = registry
@@ -793,7 +873,7 @@ mod tests {
         registry.with_subsystem("cache", |cache| {
             cache.with_const_labels([("env", "prod"), ("type", "redis")], |cache| {
                 assert_eq!(cache.namespace(), Some("myapp_cache"));
-                let labels = cache.constant_labels();
+                let labels = cache.const_labels();
                 assert_eq!(labels.iter().filter(|(k, _)| k == "env").count(), 1);
                 assert_eq!(labels.len(), 3);
                 assert!(labels.iter().any(|(k, v)| k == "env" && v == "prod"));
@@ -807,11 +887,11 @@ mod tests {
         // Parent namespace and constant labels are restored
         assert_eq!(registry.namespace(), Some("myapp"));
         assert_eq!(
-            registry.constant_labels(),
+            registry.const_labels(),
             [("env".into(), "dev".into()), ("region".into(), "us-west".into())]
         );
         assert_eq!(
-            registry.metrics["myapp_cache_hits"].const_labels.as_ref(),
+            registry.metrics["myapp_cache_hits"].const_labels(),
             [
                 ("env".into(), "prod".into()),
                 ("region".into(), "us-west".into()),
@@ -830,13 +910,13 @@ mod tests {
             .build()?;
 
         assert!(registry.with_const_labels([("1invalid", "value")], |_| Ok(())).is_err());
-        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
+        assert_eq!(registry.const_labels(), [("env".into(), "prod".into())]);
 
         let err = registry
             .with_const_labels([("role", "primary")], |_| Err::<(), _>(Error::invalid("boom")))
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Invalid);
-        assert_eq!(registry.constant_labels(), [("env".into(), "prod".into())]);
+        assert_eq!(registry.const_labels(), [("env".into(), "prod".into())]);
 
         Ok(())
     }
@@ -1080,5 +1160,45 @@ mod tests {
                 )
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn test_registry_scrape_view_and_metric_entry() -> Result<()> {
+        let mut registry = Registry::builder()
+            .with_namespace("app")
+            .with_name_rule(NameRule::Utf8)
+            .with_const_labels([("env", "prod")])
+            .build()?;
+
+        registry.register("z_gauge", "Z help", DummyGauge)?;
+        registry.register_with_unit("a_lat", "Latency help", Unit::Seconds, DummyHistogram)?;
+
+        registry.scrape(|view| {
+            assert_eq!(view.name_rule(), NameRule::Utf8);
+            assert_eq!(view.len(), 2);
+            assert!(!view.is_empty());
+
+            // Multi-pass iteration yields identical deterministic alphabetical order
+            let first_pass: Vec<(&str, &str, MetricType, Option<&str>)> = view
+                .iter()
+                .map(|(name, entry)| {
+                    assert_eq!(entry.const_labels(), &[("env".into(), "prod".into())]);
+                    assert!(!entry.metric().is_empty());
+                    (name, entry.help(), entry.metric_type(), entry.unit().map(Unit::as_str))
+                })
+                .collect();
+            let second_pass: Vec<&str> = view.into_iter().map(|(name, _)| name).collect();
+
+            assert_eq!(
+                first_pass,
+                vec![
+                    ("app_a_lat_seconds", "Latency help", MetricType::Histogram, Some("seconds")),
+                    ("app_z_gauge", "Z help", MetricType::Gauge, None),
+                ]
+            );
+            assert_eq!(second_pass, vec!["app_a_lat_seconds", "app_z_gauge"]);
+        });
+
+        Ok(())
     }
 }
