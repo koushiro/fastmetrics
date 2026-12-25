@@ -271,8 +271,8 @@ fn bench_family_with_empty_labels(c: &mut Criterion) {
     group.bench_function("fastmetrics_cached", |b| {
         let families = fastmetrics_setup::setup_families::<()>();
         let labels = ();
-        let counter = families.counter.with_or_new(&labels, Clone::clone);
-        let histogram = families.histogram.with_or_new(&labels, Clone::clone);
+        let counter = families.counter.get_or_new(&labels);
+        let histogram = families.histogram.get_or_new(&labels);
 
         b.iter_batched(
             || {
@@ -397,10 +397,10 @@ fn bench_family_with_custom_labels(c: &mut Criterion) {
         let families = fastmetrics_setup::setup_families::<Labels>();
         let labels_get = Labels::new(Method::Get);
         let labels_put = Labels::new(Method::Put);
-        let counter_get = families.counter.with_or_new(&labels_get, Clone::clone);
-        let counter_put = families.counter.with_or_new(&labels_put, Clone::clone);
-        let hist_get = families.histogram.with_or_new(&labels_get, Clone::clone);
-        let hist_put = families.histogram.with_or_new(&labels_put, Clone::clone);
+        let counter_get = families.counter.get_or_new(&labels_get);
+        let counter_put = families.counter.get_or_new(&labels_put);
+        let hist_get = families.histogram.get_or_new(&labels_get);
+        let hist_put = families.histogram.get_or_new(&labels_put);
 
         b.iter_batched(
             setup_input,

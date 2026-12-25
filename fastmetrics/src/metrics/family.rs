@@ -6,7 +6,7 @@
 
 use std::{
     borrow::Borrow,
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     fmt::{self, Debug},
     hash::{BuildHasher, Hash},
     sync::Arc,
@@ -90,14 +90,18 @@ cfg_if::cfg_if! {
 /// # }
 /// ```
 pub struct Family<LS, M, S = RandomState> {
+    inner: Arc<FamilyInner<LS, M, S>>,
+}
+
+struct FamilyInner<LS, M, S> {
     // label set => metric points
-    metrics: Arc<RwLock<HashMap<LS, M, S>>>,
-    metric_factory: Arc<MetricFactory<LS, M>>,
+    metrics: RwLock<HashMap<LS, M, S>>,
+    metric_factory: Box<MetricFactory<LS, M>>,
 }
 
 impl<LS, M, S> Clone for Family<LS, M, S> {
     fn clone(&self) -> Self {
-        Self { metrics: self.metrics.clone(), metric_factory: self.metric_factory.clone() }
+        Self { inner: self.inner.clone() }
     }
 }
 
@@ -107,7 +111,7 @@ where
     M: Debug,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Family").field("metrics", &self.metrics).finish()
+        f.debug_struct("Family").field("metrics", &self.inner.metrics).finish()
     }
 }
 
@@ -122,12 +126,12 @@ where
 }
 
 impl<LS, M, S> Family<LS, M, S> {
-    pub(crate) fn read(&self) -> RwLockReadGuard<'_, HashMap<LS, M, S>> {
-        self.metrics.read()
+    fn read(&self) -> RwLockReadGuard<'_, HashMap<LS, M, S>> {
+        self.inner.metrics.read()
     }
 
-    pub(crate) fn write(&self) -> RwLockWriteGuard<'_, HashMap<LS, M, S>> {
-        self.metrics.write()
+    fn write(&self) -> RwLockWriteGuard<'_, HashMap<LS, M, S>> {
+        self.inner.metrics.write()
     }
 }
 
@@ -236,9 +240,26 @@ impl<LS, M, S> Family<LS, M, S> {
     where
         S: Default,
     {
+        Self::with_hasher_and_labels(S::default(), metric_factory)
+    }
+
+    /// Creates a new metric family with a custom hasher and metric factory.
+    ///
+    /// Use this when you want to supply a stateful or custom [`BuildHasher`] implementation.
+    pub fn with_hasher(hasher: S, metric_factory: impl Fn() -> M + Send + Sync + 'static) -> Self {
+        Self::with_hasher_and_labels(hasher, move |_| metric_factory())
+    }
+
+    /// Creates a new metric family with a custom hasher and a label-aware metric factory.
+    pub fn with_hasher_and_labels(
+        hasher: S,
+        metric_factory: impl Fn(&LS) -> M + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            metrics: Arc::new(RwLock::new(HashMap::default())),
-            metric_factory: Arc::new(metric_factory),
+            inner: Arc::new(FamilyInner {
+                metrics: RwLock::new(HashMap::with_hasher(hasher)),
+                metric_factory: Box::new(metric_factory),
+            }),
         }
     }
 
@@ -250,6 +271,18 @@ impl<LS, M, S> Family<LS, M, S> {
     /// Returns `true` if this family currently contains no labeled metrics.
     pub fn is_empty(&self) -> bool {
         self.read().is_empty()
+    }
+
+    /// Returns `true` if a metric exists for the specified labels.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`].
+    pub fn contains<Q>(&self, labels: &Q) -> bool
+    where
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash,
+        S: BuildHasher,
+    {
+        self.read().contains_key(labels)
     }
 
     /// Gets a reference to the metric with the specified labels and applies a function to it.
@@ -412,11 +445,85 @@ impl<LS, M, S> Family<LS, M, S> {
         // Construct the owned label set and metric outside the write lock so expensive
         // constructors cannot stall readers or other writers.
         let owned_labels = labels.to_owned();
-        let new_metric = (self.metric_factory)(&owned_labels);
+        let new_metric = (self.inner.metric_factory)(&owned_labels);
 
         let mut write_guard = self.write();
         let metric = write_guard.entry(owned_labels).or_insert(new_metric);
         func(metric)
+    }
+
+    /// Returns a cloned handle to the metric for the specified labels if it exists.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`]. The returned handle does not hold any lock
+    /// on the family and is safe to store or hold across `.await` points.
+    ///
+    /// For frequent dynamic lookups where you do not cache the returned handle, prefer
+    /// [`with`](Self::with) to avoid cloning the metric handle on every call.
+    pub fn get<Q>(&self, labels: &Q) -> Option<M>
+    where
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash,
+        M: Clone,
+        S: BuildHasher,
+    {
+        self.with(labels, Clone::clone)
+    }
+
+    /// Returns a cloned handle to the metric for the specified labels, creating it with this
+    /// family's metric factory if it does not exist.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`] and [`ToOwned`] so lookups on existing entries
+    /// do not allocate; `to_owned()` is only called when inserting a new label set.
+    ///
+    /// The returned handle does not hold any lock on the family and is safe to cache or hold across
+    /// `.await` points. For frequent dynamic updates without caching the handle, prefer
+    /// [`with_or_new`](Self::with_or_new) to avoid cloning the metric handle on every call.
+    pub fn get_or_new<Q>(&self, labels: &Q) -> M
+    where
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash + ToOwned<Owned = LS>,
+        M: Clone,
+        S: BuildHasher,
+    {
+        self.with_or_new(labels, Clone::clone)
+    }
+
+    /// Ensures a metric exists for the specified labels, creating it with this family's metric
+    /// factory if it does not already exist.
+    ///
+    /// Returns `true` if a new metric was inserted, or `false` if one already existed for the
+    /// given labels.
+    ///
+    /// This is useful for pre-initializing known label combinations (e.g., to expose zero-valued
+    /// series before the first event occurs) without requiring `M: Clone`.
+    ///
+    /// Supports borrowed key lookups via [`Borrow`] and [`ToOwned`].
+    pub fn init<Q>(&self, labels: &Q) -> bool
+    where
+        LS: Borrow<Q> + Eq + Hash,
+        Q: ?Sized + Eq + Hash + ToOwned<Owned = LS>,
+        S: BuildHasher,
+    {
+        {
+            let read_guard = self.read();
+            if read_guard.contains_key(labels) {
+                return false;
+            }
+        }
+
+        // Construct the owned label set and metric outside the write lock so expensive
+        // constructors cannot stall readers or other writers.
+        let owned_labels = labels.to_owned();
+        let new_metric = (self.inner.metric_factory)(&owned_labels);
+
+        let mut write_guard = self.write();
+        match write_guard.entry(owned_labels) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(entry) => {
+                entry.insert(new_metric);
+                true
+            },
+        }
     }
 
     /// Removes the metric for the specified labels from this family, returning it if it existed.
@@ -622,7 +729,7 @@ mod tests {
                     .unwrap();
 
                 let labels = Labels { method: Method::Get, status: 200, error: None };
-                http_requests.with_or_new(&labels, |_| {});
+                assert!(http_requests.init(&labels));
             },
             |output| {
                 assert_eq!(
@@ -715,12 +822,23 @@ mod tests {
         let family = Family::<VecLabels, Counter>::default();
         let slice_key: &[(&'static str, &'static str)] = &[("method", "GET"), ("status", "200")];
 
+        assert!(!family.contains(slice_key));
+        assert!(family.get(slice_key).is_none());
         assert_eq!(family.with(slice_key, |c| c.total()), None);
-        family.with_or_new(slice_key, |c| c.inc_by(3));
+
+        assert!(family.init(slice_key));
+        assert!(!family.init(slice_key));
+        assert!(family.contains(slice_key));
+
+        let handle = family.get(slice_key).expect("borrowed get should find entry");
+        handle.inc_by(2);
+        family.with_or_new(slice_key, |c| c.inc());
+        assert_eq!(family.get_or_new(slice_key).total(), 3);
         assert_eq!(family.with(slice_key, |c| c.total()), Some(3));
 
         let removed = family.remove(slice_key).expect("borrowed remove should find entry");
         assert_eq!(removed.total(), 3);
+        assert!(!family.contains(slice_key));
         assert!(family.is_empty());
     }
 
@@ -763,8 +881,8 @@ mod tests {
                 Method::Put => ConditionalGauge(Arc::clone(&b)),
             }
         });
-        family.with_or_new(&labels_a, |_| {});
-        family.with_or_new(&labels_b, |_| {});
+        assert!(family.init(&labels_a));
+        assert!(family.init(&labels_b));
 
         // Both entries exist in the map, yet all child metrics are empty.
         assert_eq!(family.len(), 2);
