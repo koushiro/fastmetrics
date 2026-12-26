@@ -43,7 +43,7 @@ interop-test-rust:
 # Run Go interoperability tests
 [working-directory('interop/go')]
 interop-test-go:
-    @go test -v ./...
+    @go test -count=1 -v ./...
 
 # Run Python interoperability tests
 [working-directory('interop/python')]

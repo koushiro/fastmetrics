@@ -194,7 +194,7 @@ jobs:
         working-directory: interop/go
         env:
           FASTMETRICS_INTEROP_BIN: ${{ github.workspace }}/target/debug/fastmetrics-interop
-        run: go test -v ./...
+        run: go test -count=1 -v ./...
 
       - name: Run Python interop tests
         working-directory: interop/python
