@@ -63,7 +63,7 @@ jobs:
       - name: Run cargo clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-  build-default-features:
+  check-features:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -77,25 +77,21 @@ jobs:
           version: '23.x'
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build
-        run: cargo build --workspace --all-targets
+      - name: Check workspace (default features)
+        run: cargo check --workspace --all-targets
 
-  build-all-features:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+      - name: Check workspace (all features)
+        run: cargo check --workspace --all-targets --all-features
 
-      - name: Rust Cache
-        uses: swatinem/rust-cache@v2
-
-      - name: Install Protoc
-        uses: arduino/setup-protoc@v3
-        with:
-          version: '23.x'
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build
-        run: cargo build --workspace --all-targets --all-features
+      - name: Check fastmetrics feature combinations
+        run: |
+          cargo check -p fastmetrics --all-targets --no-default-features
+          cargo check -p fastmetrics --all-targets --no-default-features --features foldhash
+          cargo check -p fastmetrics --all-targets --no-default-features --features derive
+          cargo check -p fastmetrics --all-targets --no-default-features --features protobuf
+          cargo check -p fastmetrics --all-targets --no-default-features --features foldhash,derive
+          cargo check -p fastmetrics --all-targets --no-default-features --features foldhash,protobuf
+          cargo check -p fastmetrics --all-targets --no-default-features --features derive,protobuf
 
   check-docs:
     runs-on: ubuntu-latest
@@ -157,3 +153,47 @@ jobs:
         run: cargo test --all --all-features
         env:
           RUST_BACKTRACE: 1
+
+  interop-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust Cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install Protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: '23.x'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: interop/go/go.mod
+          cache-dependency-path: interop/go/go.sum
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: interop/python/uv.lock
+
+      - name: Build interop fixture binary
+        run: cargo build -p fastmetrics-interop
+
+      - name: Run Rust interop tests
+        run: cargo test -p fastmetrics-interop
+
+      - name: Run Go interop tests
+        working-directory: interop/go
+        env:
+          FASTMETRICS_INTEROP_BIN: ${{ github.workspace }}/target/debug/fastmetrics-interop
+        run: go test -count=1 -v ./...
+
+      - name: Run Python interop tests
+        working-directory: interop/python
+        env:
+          FASTMETRICS_INTEROP_BIN: ${{ github.workspace }}/target/debug/fastmetrics-interop
+        run: uv run --frozen python -m unittest -v test_interop.py

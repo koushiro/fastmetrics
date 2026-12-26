@@ -1,0 +1,17 @@
+[package]
+name = "fastmetrics-interop"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+fastmetrics = { path = "../fastmetrics", features = ["derive", "protobuf"] }
+
+[dev-dependencies]
+fastmetrics-process = { path = "../fastmetrics-process" }
+prometheus = "0.14"
+prometheus-client = { version = "0.26", features = ["prometheus_protobuf"] }
+prost = "0.14"
+protobuf = "3"

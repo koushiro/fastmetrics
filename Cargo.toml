@@ -5,6 +5,7 @@ members = [
     "fastmetrics",
     "fastmetrics-derive",
     "fastmetrics-process",
+    "interop",
 ]
 default-members = [
     "fastmetrics",
