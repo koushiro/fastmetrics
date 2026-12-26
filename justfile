@@ -33,6 +33,23 @@ build *args='':
 test *args='':
     @cargo test --workspace --all-features {{ args }}
 
+# Run all cross-language interoperability tests (Rust, Go, Python)
+interop-test: interop-test-rust interop-test-go interop-test-python
+
+# Run Rust interoperability tests
+interop-test-rust:
+    @cargo test -p fastmetrics-interop
+
+# Run Go interoperability tests
+[working-directory('interop/go')]
+interop-test-go:
+    @go test -v ./...
+
+# Run Python interoperability tests
+[working-directory('interop/python')]
+interop-test-python:
+    @uv run python -m unittest -v test_interop.py
+
 # Generate docs
 gen-docs *args='':
     @cargo doc --no-deps --workspace --lib --all-features {{ args }}

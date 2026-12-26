@@ -1,0 +1,8 @@
+[project]
+name = "fastmetrics-interop-python"
+version = "0.0.0"
+description = "Python prometheus_client interoperability tests for fastmetrics"
+requires-python = ">=3.10"
+dependencies = [
+    "prometheus-client>=0.21.0",
+]

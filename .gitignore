@@ -9,3 +9,7 @@ Cargo.lock
 .idea
 .vscode
 .zed
+
+# Python interop virtualenv and bytecode
+interop/python/.venv/
+**/__pycache__/
