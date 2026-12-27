@@ -10,6 +10,7 @@
 compile_error!("fastmetrics requires 64-bit atomic support (target_has_atomic = \"64\").");
 
 #[cfg(feature = "derive")]
+#[cfg_attr(docsrs, doc(cfg(feature = "derive")))]
 pub use fastmetrics_derive as derive;
 
 pub mod encoder;
