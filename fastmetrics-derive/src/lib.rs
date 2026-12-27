@@ -1,5 +1,4 @@
-//! This crate provides some derive macros for `fastmetrics`.
-
+#![doc = include_str!("../README.md")]
 #![deny(missing_docs)]
 #![deny(unsafe_code)]
 // False positive: https://github.com/rust-lang/rust/issues/129637

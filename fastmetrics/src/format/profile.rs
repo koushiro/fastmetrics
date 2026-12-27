@@ -120,6 +120,7 @@ impl TextProfile {
 ///
 /// This type is re-exported by `format::protobuf`.
 #[cfg(feature = "protobuf")]
+#[cfg_attr(docsrs, doc(cfg(feature = "protobuf")))]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum ProtobufProfile {
