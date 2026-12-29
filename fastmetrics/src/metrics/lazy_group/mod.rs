@@ -66,7 +66,7 @@ pub struct LazyGroup<S> {
 
 impl<S> Clone for LazyGroup<S> {
     fn clone(&self) -> Self {
-        Self { key: self.key, sample: Arc::clone(&self.sample) }
+        Self { key: self.key, sample: self.sample.clone() }
     }
 }
 
@@ -131,7 +131,7 @@ mod tests {
     fn test_samples_once_per_scope_and_falls_back_outside_scope() {
         let calls = Arc::new(AtomicUsize::new(0));
         let group = LazyGroup::new({
-            let calls = Arc::clone(&calls);
+            let calls = calls.clone();
             move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
         });
         let a = group.counter(|v| *v);
@@ -161,14 +161,14 @@ mod tests {
     fn test_reentrant_sample_and_map_do_not_panic() {
         let inner_calls = Arc::new(AtomicUsize::new(0));
         let inner = LazyGroup::new({
-            let inner_calls = Arc::clone(&inner_calls);
+            let inner_calls = inner_calls.clone();
             move || inner_calls.fetch_add(1, Ordering::Relaxed) as u64 + 10
         });
         let inner_metric = inner.counter(|v| *v);
 
         let outer_calls = Arc::new(AtomicUsize::new(0));
         let outer = LazyGroup::new({
-            let outer_calls = Arc::clone(&outer_calls);
+            let outer_calls = outer_calls.clone();
             let inner_metric = inner_metric.clone();
             move || {
                 outer_calls.fetch_add(1, Ordering::Relaxed);
@@ -196,7 +196,7 @@ mod tests {
     fn test_nested_scopes_are_isolated() {
         let calls = Arc::new(AtomicUsize::new(0));
         let group = LazyGroup::new({
-            let calls = Arc::clone(&calls);
+            let calls = calls.clone();
             move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
         });
         let metric = group.counter(|v| *v);
@@ -218,7 +218,7 @@ mod tests {
     fn test_panic_inside_scope_cleans_up_tls_stack() {
         let calls = Arc::new(AtomicUsize::new(0));
         let group = LazyGroup::new({
-            let calls = Arc::clone(&calls);
+            let calls = calls.clone();
             move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
         });
         let metric = group.counter(|v| *v);
@@ -323,7 +323,7 @@ mod tests {
 
         let calls = Arc::new(AtomicUsize::new(0));
         let group = LazyGroup::new({
-            let calls = Arc::clone(&calls);
+            let calls = calls.clone();
             move || calls.fetch_add(1, Ordering::Relaxed) as u64 + 1
         });
 

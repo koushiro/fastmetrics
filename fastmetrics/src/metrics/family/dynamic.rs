@@ -867,11 +867,11 @@ mod tests {
         let labels_b = Labels { method: Method::Put, status: 200, error: None };
 
         let family = Family::<Labels, ConditionalGauge>::new_with_labels({
-            let a = Arc::clone(&empty_flag_a);
-            let b = Arc::clone(&empty_flag_b);
+            let a = empty_flag_a.clone();
+            let b = empty_flag_b.clone();
             move |labels| match labels.method {
-                Method::Get => ConditionalGauge(Arc::clone(&a)),
-                Method::Put => ConditionalGauge(Arc::clone(&b)),
+                Method::Get => ConditionalGauge(a.clone()),
+                Method::Put => ConditionalGauge(b.clone()),
             }
         });
         assert!(family.init(&labels_a));

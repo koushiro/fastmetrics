@@ -225,7 +225,7 @@ struct FixedFamilyInner<LS, M> {
 
 impl<LS, M> Clone for FixedFamily<LS, M> {
     fn clone(&self) -> Self {
-        Self { inner: Arc::clone(&self.inner) }
+        Self { inner: self.inner.clone() }
     }
 }
 
@@ -681,11 +681,11 @@ mod tests {
         let labels_b = Labels { method: Method::Put, error: None };
 
         let family = FixedFamily::<Labels, ConditionalGauge>::new_with_labels({
-            let a = Arc::clone(&empty_a);
-            let b = Arc::clone(&empty_b);
+            let a = empty_a.clone();
+            let b = empty_b.clone();
             move |labels| match labels.method {
-                Method::Get => ConditionalGauge(Arc::clone(&a)),
-                Method::Put => ConditionalGauge(Arc::clone(&b)),
+                Method::Get => ConditionalGauge(a.clone()),
+                Method::Put => ConditionalGauge(b.clone()),
             }
         });
         assert!(family.init(&labels_a));
@@ -731,7 +731,7 @@ mod tests {
 
         let invocations = Arc::new(AtomicUsize::new(0));
         let family = FixedFamily::<Labels, Counter>::new({
-            let invocations = Arc::clone(&invocations);
+            let invocations = invocations.clone();
             move || {
                 invocations.fetch_add(1, Ordering::Relaxed);
                 Counter::default()
@@ -744,8 +744,8 @@ mod tests {
         std::thread::scope(|s| {
             for _ in 0..8 {
                 let family = family.clone();
-                let barrier = Arc::clone(&barrier);
-                let created_count = Arc::clone(&created_count);
+                let barrier = barrier.clone();
+                let created_count = created_count.clone();
                 s.spawn(move || {
                     barrier.wait();
                     if family.init(&labels) {

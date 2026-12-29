@@ -76,10 +76,15 @@ pub trait StateSetValue: PartialEq + Sized + Send + Sync + 'static {
 ///     ("Failed", false),
 /// ]);
 /// ```
-#[derive(Clone)]
 pub struct StateSet<T> {
     current_state: Arc<AtomicUsize>,
     _marker: PhantomData<T>,
+}
+
+impl<T> Clone for StateSet<T> {
+    fn clone(&self) -> Self {
+        Self { current_state: self.current_state.clone(), _marker: PhantomData }
+    }
 }
 
 impl<T: StateSetValue + Debug> Debug for StateSet<T> {

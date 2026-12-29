@@ -179,7 +179,8 @@ pub(crate) fn get<T: 'static>(key: ScrapeKey) -> Option<Rc<T>> {
         let value = ctx.entries.get(&key)?;
         // Correctness: a given `ScrapeKey` must only ever be used with a single value type `T`.
         Some(
-            Rc::clone(value)
+            value
+                .clone()
                 .downcast::<T>()
                 .expect("registry::scrape: cached entry type mismatch"),
         )
@@ -198,11 +199,13 @@ pub(crate) fn insert_if_absent<T: 'static>(key: ScrapeKey, value: Rc<T>) -> Rc<T
             return value;
         };
         match ctx.entries.entry(key) {
-            hash_map::Entry::Occupied(entry) => Rc::clone(entry.get())
+            hash_map::Entry::Occupied(entry) => entry
+                .get()
+                .clone()
                 .downcast::<T>()
                 .expect("registry::scrape: cached entry type mismatch"),
             hash_map::Entry::Vacant(entry) => {
-                entry.insert(Rc::clone(&value) as Rc<dyn Any>);
+                entry.insert(value.clone() as Rc<dyn Any>);
                 value
             },
         }
