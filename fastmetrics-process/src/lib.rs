@@ -20,7 +20,7 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 ///
 /// To get the standard Prometheus-style metric names (`process_*`), register inside
 /// `registry.with_subsystem("process", |r| metrics.register(r))?`.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ProcessMetrics {
     pid: ConstGauge<u32>,
     cpu_seconds_total: LazyCounter<f64>,

@@ -3,7 +3,7 @@
 //! It exists to reduce duplication between `Histogram` and `GaugeHistogram`
 //! while keeping their externally-visible semantics intact.
 
-use std::sync::atomic::AtomicU64;
+use std::{fmt, sync::atomic::AtomicU64};
 
 use super::atomic::{Atomic, AtomicF64};
 use crate::encoder::Bucket;
@@ -279,6 +279,16 @@ pub struct HistogramSnapshot {
     buckets: SnapshotBuckets,
     count: u64,
     sum: f64,
+}
+
+impl fmt::Debug for HistogramSnapshot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HistogramSnapshot")
+            .field("buckets", &self.buckets())
+            .field("count", &self.count)
+            .field("sum", &self.sum)
+            .finish()
+    }
 }
 
 impl HistogramSnapshot {

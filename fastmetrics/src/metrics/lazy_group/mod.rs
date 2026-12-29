@@ -24,7 +24,11 @@
 //! The actual grouping behavior is implemented by those types. This keeps the API ergonomic and
 //! avoids exposing extra "grouped" metric types.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    fmt::{self, Debug},
+    sync::Arc,
+    time::Duration,
+};
 
 use crate::{
     metrics::{
@@ -67,6 +71,12 @@ pub struct LazyGroup<S> {
 impl<S> Clone for LazyGroup<S> {
     fn clone(&self) -> Self {
         Self { key: self.key, sample: self.sample.clone() }
+    }
+}
+
+impl<S> Debug for LazyGroup<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LazyGroup").finish_non_exhaustive()
     }
 }
 

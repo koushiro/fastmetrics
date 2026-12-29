@@ -25,6 +25,7 @@ mod validate;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
+    fmt,
     sync::Arc,
 };
 
@@ -124,6 +125,17 @@ pub struct Registry {
     claimed_names: HashMap<Cow<'static, str>, Cow<'static, str>>,
 }
 
+impl fmt::Debug for Registry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Registry")
+            .field("namespace", &self.namespace)
+            .field("name_rule", &self.name_rule)
+            .field("const_labels", &self.const_labels)
+            .field("metrics", &self.metrics)
+            .finish()
+    }
+}
+
 type ConstLabels = Arc<[(Cow<'static, str>, Cow<'static, str>)]>;
 
 /// A read-only entry for a metric family registered in a [`Registry`].
@@ -135,6 +147,17 @@ pub struct MetricEntry {
     unit: Option<Unit>,
     const_labels: ConstLabels,
     metric: Box<dyn EncodeMetric + 'static>,
+}
+
+impl fmt::Debug for MetricEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MetricEntry")
+            .field("metric_type", &self.metric_type)
+            .field("unit", &self.unit)
+            .field("help", &self.help)
+            .field("const_labels", &self.const_labels)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MetricEntry {
@@ -170,7 +193,7 @@ impl MetricEntry {
 }
 
 /// A builder for constructing [`Registry`] instances with custom configuration.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RegistryBuilder {
     namespace: Option<Cow<'static, str>>,
     name_rule: NameRule,
@@ -985,13 +1008,13 @@ mod tests {
 
         // Try to register another counter with the same name and type - this will fail
         let result = registry.register("my_dummy_counter", "Another dummy counter", DummyCounter);
-        let err = result.err().expect("expected duplicated error");
+        let err = result.expect_err("expected duplicated error");
         assert_eq!(err.kind(), ErrorKind::Duplicated);
         assert_eq!(err.message(), "metric already exists");
 
         // Same name with a different metric type must also fail
         let result = registry.register("my_dummy_counter", "Gauge collision", DummyGauge);
-        let err = result.err().expect("expected duplicated error");
+        let err = result.expect_err("expected duplicated error");
         assert_eq!(err.kind(), ErrorKind::Duplicated);
 
         Ok(())
@@ -1004,8 +1027,7 @@ mod tests {
         registry.register_with_unit("duration", "Duration", Unit::Seconds, DummyHistogram)?;
         let err = registry
             .register("duration_seconds", "Conflicting gauge", DummyGauge)
-            .err()
-            .expect("expected unit suffix collision");
+            .expect_err("expected unit suffix collision");
         assert_eq!(err.kind(), ErrorKind::Duplicated);
 
         Ok(())
