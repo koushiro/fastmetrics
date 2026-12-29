@@ -295,7 +295,7 @@ fn build_legacy_registry(include_openmetrics_only: bool) -> Registry {
     // LazyGroup shared sampling
     let calls = Arc::new(AtomicU64::new(0));
     let group = LazyGroup::new({
-        let calls = Arc::clone(&calls);
+        let calls = calls.clone();
         move || {
             let n = calls.fetch_add(1, Ordering::Relaxed) + 1;
             (n * 10, n as f64 * 1.5)

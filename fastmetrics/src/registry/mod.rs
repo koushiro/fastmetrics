@@ -538,7 +538,7 @@ impl Registry {
                 help,
                 metric_type,
                 unit,
-                const_labels: Arc::clone(&self.const_labels),
+                const_labels: self.const_labels.clone(),
                 metric: Box::new(metric),
             },
         );
