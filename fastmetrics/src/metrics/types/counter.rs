@@ -318,7 +318,7 @@ impl<N: CounterValue> EncodeMetric for ConstCounter<N> {
 ///
 /// When constructed via [`crate::metrics::LazyGroup`], multiple lazy counters can share
 /// a single expensive sample per scrape.
-pub struct LazyCounter<N> {
+pub struct LazyCounter<N = u64> {
     source: Arc<dyn LazySource<N>>,
     created: Option<Duration>,
 }
