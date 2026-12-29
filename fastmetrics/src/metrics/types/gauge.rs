@@ -289,6 +289,12 @@ impl<N> Clone for LazyGauge<N> {
     }
 }
 
+impl<N> Debug for LazyGauge<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LazyGauge").finish_non_exhaustive()
+    }
+}
+
 impl<N: GaugeValue + 'static> LazyGauge<N> {
     /// Internal: constructs a lazy gauge from a source.
     ///

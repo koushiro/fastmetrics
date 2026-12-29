@@ -1,5 +1,6 @@
 use std::{
     borrow::Cow,
+    fmt,
     hash::{Hash, Hasher},
 };
 
@@ -51,6 +52,12 @@ impl Unit {
             Unit::Celsius => "celsius",
             Unit::Other(other) => other.as_ref(),
         }
+    }
+}
+
+impl fmt::Display for Unit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

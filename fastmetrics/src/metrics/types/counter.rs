@@ -329,6 +329,14 @@ impl<N> Clone for LazyCounter<N> {
     }
 }
 
+impl<N> Debug for LazyCounter<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LazyCounter")
+            .field("created", &self.created)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<N: CounterValue + 'static> LazyCounter<N> {
     /// Internal: constructs a `LazyCounter` from an implementation of [`LazySource`].
     ///
