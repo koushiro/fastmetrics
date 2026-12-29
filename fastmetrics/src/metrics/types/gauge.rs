@@ -279,7 +279,7 @@ impl<N: GaugeValue> EncodeMetric for ConstGauge<N> {
 ///
 /// When constructed via [`crate::metrics::LazyGroup`], multiple lazy gauges can share a
 /// single expensive sample per scrape.
-pub struct LazyGauge<N> {
+pub struct LazyGauge<N = i64> {
     source: Arc<dyn LazySource<N>>,
 }
 
